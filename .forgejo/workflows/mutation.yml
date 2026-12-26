@@ -3,18 +3,23 @@ name: mutation
 # Full mutation run of a curated set of pure-logic files under Services/ (fleet quality standard, section 3).
 #
 # Stryker.NET 5.2.0 mutates the real Services/*.cs files, which the tests/PdfCore harness compiles in, and
-# the harness (wrapped as one VSTest test in tests/PdfCoreStryker) decides whether each mutant is killed.
-# Config: stryker-config.json. Each shard's break (BREAK_AT below) is its measured score minus 5, from run 83 on
-# main (2026-12-21), and only rises. The three ContextMenuModel shards stay at 0 until their first run measures them.
-# Stryker refuses to start when a shard's break is above thresholds.low in the config, so keep low at or above every break.
+# the harness (wrapped as one VSTest test in tests/PdfCoreStryker, run inside the test host) decides whether
+# each mutant is killed. Config: stryker-config.json.
+#
+# Each shard's break (BREAK_AT below) only rises. A measured shard has its score minus 5, from run 83 on main
+# (2026-12-21). A shard at 0 has not been measured yet (the three ContextMenuModel parts and every shard from
+# PdfRedaction on); it still goes red when no mutant is killed, or when one of its files had nothing mutated
+# (scripts/ci/mutation_report.py). Stryker refuses to start when a break is above thresholds.low in the
+# config, so keep low at or above every break.
 #
 # Weekly slot: Friday 01:17 UTC (quality-adoption.md: one property per slot), plus manual runs.
 # Runs on tdp-linux (doodlemanage / doodledeutsch). NEVER on m4, never on the k3s cluster.
 #
-# Sharded (TDP-1073): one job per file (the first shard is the two files that already have a score), because the
-# job cap is 180 min and a mutant costs about 0.57 min wall (run 70, 2026-12-14: 91 mutants in 52 min after about
-# 17 min of prep), so one job fits about 250 mutants and the 12 files are about 1,550. The harness runs in the test
-# host with the DjVu checks skipped (tests/PdfCoreStryker), which is what made mutants killable at all.
+# Sharded (TDP-1073) because a job is capped at 180 min and a mutant costs about 0.57 min wall (run 70,
+# 2026-12-14: 91 mutants in 52 min after about 17 min of prep), so one job fits about 250 mutants. A big file
+# is split with PART `k/n` (scripts/ci/stryker_span.py computes the parts from the file as it is, so they
+# always cover all of it; cuts are between members); small files share a shard. The harness runs with the DjVu
+# checks skipped (tests/PdfCoreStryker), which is what made mutants killable at all.
 # One shard at a time (Derek, 2026-12-26): each job `needs` the one before it, and `if: always()` lets it start
 # whether that one passed or failed. Forgejo documents the order of `needs`; it does not document `max-parallel`.
 # All jobs share the first job's steps through a YAML alias; only their env differs.
@@ -44,7 +49,7 @@ jobs:
     name: Stryker.NET, probe
     runs-on: tdp-linux
     timeout-minutes: 180
-    env: { SHARD: probe, MUTATE: '**/Services/WindowFitMath.cs,**/Services/SplitLayout.cs', LINES_ONLY: '', BREAK_AT: '70' }
+    env: { SHARD: probe, MUTATE: '**/Services/WindowFitMath.cs,**/Services/SplitLayout.cs', PART: '', BREAK_AT: '70' }
     steps: &shard_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -81,9 +86,9 @@ jobs:
           echo "Stryker starts at $(date -u +%H:%M:%SZ); the job timer started earlier (checkout, baseline test and build use the first ~30 min)"
           IFS=',' read -r -a MUT <<< "$MUTATE"
           ARGS=()
-          # A shard with `lines` covers part of one file. Stryker's {a..b} counts characters, so convert.
-          if [ -n "$LINES_ONLY" ]; then
-            MUT=("$(cd "$GITHUB_WORKSPACE" && python3 -I scripts/ci/stryker_span.py "$MUTATE" "$LINES_ONLY")")
+          # A shard with PART covers part of one file. Stryker's {a..b} counts characters; the script computes it.
+          if [ -n "$PART" ]; then
+            MUT=("$(cd "$GITHUB_WORKSPACE" && python3 -I scripts/ci/stryker_span.py "$MUTATE" "$PART")")
             [ -n "${MUT[0]}" ] || { echo "::error::no span for $SHARD"; exit 1; }
           fi
           echo "mutating: ${MUT[*]}"
@@ -100,28 +105,14 @@ jobs:
             ${{ runner.temp }}/stryker/**/reports/mutation-report.json
           if-no-files-found: error
 
-      # A run with no report, or one that tested or killed nothing, is a failure, not a pass.
+      # A run with no report, one that killed nothing, or one that mutated nothing in a named file is a failure.
       - name: Check the report and print the score
         if: always()
         run: |
           set -euo pipefail
           f=$(find "$RUNNER_TEMP/stryker" -name 'mutation-report.json' 2>/dev/null | head -1 || true)
           [ -n "$f" ] || { echo "::error::Stryker produced no mutation-report.json"; exit 1; }
-          python3 -I - "$f" <<'PY'
-          import json, sys
-          r = json.load(open(sys.argv[1]))
-          c = {}
-          for f in r["files"].values():
-              for m in f["mutants"]:
-                  c[m["status"]] = c.get(m["status"], 0) + 1
-          killed = c.get("Killed", 0) + c.get("Timeout", 0)
-          valid = killed + c.get("Survived", 0) + c.get("NoCoverage", 0)
-          print("mutants:", c)
-          if valid == 0 or killed == 0:
-              print("::error::no mutant was tested or killed (killed+timeout=%d, tested=%d); the run proves nothing" % (killed, valid))
-              sys.exit(1)
-          print("mutation score: %.2f%%" % (100.0 * killed / valid))
-          PY
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/mutation_report.py" "$f" "$MUTATE"
 
   mergeplan:
     name: Stryker.NET, MergePlan
@@ -129,7 +120,7 @@ jobs:
     if: always()
     runs-on: tdp-linux
     timeout-minutes: 180
-    env: { SHARD: MergePlan, MUTATE: '**/Services/MergePlan.cs', LINES_ONLY: '', BREAK_AT: '78' }
+    env: { SHARD: MergePlan, MUTATE: '**/Services/MergePlan.cs', PART: '', BREAK_AT: '78' }
     steps: *shard_steps
 
   spreadrows:
@@ -138,7 +129,7 @@ jobs:
     if: always()
     runs-on: tdp-linux
     timeout-minutes: 180
-    env: { SHARD: SpreadRows, MUTATE: '**/Services/SpreadRows.cs', LINES_ONLY: '', BREAK_AT: '78' }
+    env: { SHARD: SpreadRows, MUTATE: '**/Services/SpreadRows.cs', PART: '', BREAK_AT: '78' }
     steps: *shard_steps
 
   markarrange:
@@ -147,7 +138,7 @@ jobs:
     if: always()
     runs-on: tdp-linux
     timeout-minutes: 180
-    env: { SHARD: MarkArrange, MUTATE: '**/Services/MarkArrange.cs', LINES_ONLY: '', BREAK_AT: '80' }
+    env: { SHARD: MarkArrange, MUTATE: '**/Services/MarkArrange.cs', PART: '', BREAK_AT: '80' }
     steps: *shard_steps
 
   contextmenumodel-1:
@@ -156,7 +147,7 @@ jobs:
     if: always()
     runs-on: tdp-linux
     timeout-minutes: 180
-    env: { SHARD: ContextMenuModel-1, MUTATE: 'Services/ContextMenuModel.cs', LINES_ONLY: '1-231', BREAK_AT: '0' }
+    env: { SHARD: ContextMenuModel-1, MUTATE: 'Services/ContextMenuModel.cs', PART: '1/3', BREAK_AT: '0' }
     steps: *shard_steps
 
   contextmenumodel-2:
@@ -165,7 +156,7 @@ jobs:
     if: always()
     runs-on: tdp-linux
     timeout-minutes: 180
-    env: { SHARD: ContextMenuModel-2, MUTATE: 'Services/ContextMenuModel.cs', LINES_ONLY: '232-374', BREAK_AT: '0' }
+    env: { SHARD: ContextMenuModel-2, MUTATE: 'Services/ContextMenuModel.cs', PART: '2/3', BREAK_AT: '0' }
     steps: *shard_steps
 
   contextmenumodel-3:
@@ -174,7 +165,7 @@ jobs:
     if: always()
     runs-on: tdp-linux
     timeout-minutes: 180
-    env: { SHARD: ContextMenuModel-3, MUTATE: 'Services/ContextMenuModel.cs', LINES_ONLY: '375-489', BREAK_AT: '0' }
+    env: { SHARD: ContextMenuModel-3, MUTATE: 'Services/ContextMenuModel.cs', PART: '3/3', BREAK_AT: '0' }
     steps: *shard_steps
 
   menulayouts:
@@ -183,7 +174,7 @@ jobs:
     if: always()
     runs-on: tdp-linux
     timeout-minutes: 180
-    env: { SHARD: MenuLayouts, MUTATE: '**/Services/MenuLayouts.cs', LINES_ONLY: '', BREAK_AT: '74' }
+    env: { SHARD: MenuLayouts, MUTATE: '**/Services/MenuLayouts.cs', PART: '', BREAK_AT: '74' }
     steps: *shard_steps
 
   windowplacementmath:
@@ -192,7 +183,7 @@ jobs:
     if: always()
     runs-on: tdp-linux
     timeout-minutes: 180
-    env: { SHARD: WindowPlacementMath, MUTATE: '**/Services/WindowPlacementMath.cs', LINES_ONLY: '', BREAK_AT: '62' }
+    env: { SHARD: WindowPlacementMath, MUTATE: '**/Services/WindowPlacementMath.cs', PART: '', BREAK_AT: '62' }
     steps: *shard_steps
 
   zoomanchormath:
@@ -201,7 +192,7 @@ jobs:
     if: always()
     runs-on: tdp-linux
     timeout-minutes: 180
-    env: { SHARD: ZoomAnchorMath, MUTATE: '**/Services/ZoomAnchorMath.cs', LINES_ONLY: '', BREAK_AT: '73' }
+    env: { SHARD: ZoomAnchorMath, MUTATE: '**/Services/ZoomAnchorMath.cs', PART: '', BREAK_AT: '73' }
     steps: *shard_steps
 
   pagerangespec:
@@ -210,7 +201,7 @@ jobs:
     if: always()
     runs-on: tdp-linux
     timeout-minutes: 180
-    env: { SHARD: PageRangeSpec, MUTATE: '**/Services/PageRangeSpec.cs', LINES_ONLY: '', BREAK_AT: '86' }
+    env: { SHARD: PageRangeSpec, MUTATE: '**/Services/PageRangeSpec.cs', PART: '', BREAK_AT: '86' }
     steps: *shard_steps
 
   filepathpolicy:
@@ -219,7 +210,7 @@ jobs:
     if: always()
     runs-on: tdp-linux
     timeout-minutes: 180
-    env: { SHARD: FilePathPolicy, MUTATE: '**/Services/FilePathPolicy.cs', LINES_ONLY: '', BREAK_AT: '46' }
+    env: { SHARD: FilePathPolicy, MUTATE: '**/Services/FilePathPolicy.cs', PART: '', BREAK_AT: '46' }
     steps: *shard_steps
 
   flattenresolution:
@@ -228,5 +219,122 @@ jobs:
     if: always()
     runs-on: tdp-linux
     timeout-minutes: 180
-    env: { SHARD: FlattenResolution, MUTATE: '**/Services/FlattenResolution.cs', LINES_ONLY: '', BREAK_AT: '70' }
+    env: { SHARD: FlattenResolution, MUTATE: '**/Services/FlattenResolution.cs', PART: '', BREAK_AT: '70' }
+    steps: *shard_steps
+
+  pdfredaction-1:
+    name: Stryker.NET, PdfRedaction-1
+    needs: flattenresolution
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: PdfRedaction-1, MUTATE: 'Services/PdfRedaction.cs', PART: '1/5', BREAK_AT: '0' }
+    steps: *shard_steps
+
+  pdfredaction-2:
+    name: Stryker.NET, PdfRedaction-2
+    needs: pdfredaction-1
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: PdfRedaction-2, MUTATE: 'Services/PdfRedaction.cs', PART: '2/5', BREAK_AT: '0' }
+    steps: *shard_steps
+
+  pdfredaction-3:
+    name: Stryker.NET, PdfRedaction-3
+    needs: pdfredaction-2
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: PdfRedaction-3, MUTATE: 'Services/PdfRedaction.cs', PART: '3/5', BREAK_AT: '0' }
+    steps: *shard_steps
+
+  pdfredaction-4:
+    name: Stryker.NET, PdfRedaction-4
+    needs: pdfredaction-3
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: PdfRedaction-4, MUTATE: 'Services/PdfRedaction.cs', PART: '4/5', BREAK_AT: '0' }
+    steps: *shard_steps
+
+  pdfredaction-5:
+    name: Stryker.NET, PdfRedaction-5
+    needs: pdfredaction-4
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: PdfRedaction-5, MUTATE: 'Services/PdfRedaction.cs', PART: '5/5', BREAK_AT: '0' }
+    steps: *shard_steps
+
+  pdfredactionhidden-1:
+    name: Stryker.NET, PdfRedactionHidden-1
+    needs: pdfredaction-5
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: PdfRedactionHidden-1, MUTATE: 'Services/PdfRedactionHidden.cs', PART: '1/2', BREAK_AT: '0' }
+    steps: *shard_steps
+
+  pdfredactionhidden-2:
+    name: Stryker.NET, PdfRedactionHidden-2
+    needs: pdfredactionhidden-1
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: PdfRedactionHidden-2, MUTATE: 'Services/PdfRedactionHidden.cs', PART: '2/2', BREAK_AT: '0' }
+    steps: *shard_steps
+
+  pdfredactionresidue-1:
+    name: Stryker.NET, PdfRedactionResidue-1
+    needs: pdfredactionhidden-2
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: PdfRedactionResidue-1, MUTATE: 'Services/PdfRedactionResidue.cs', PART: '1/3', BREAK_AT: '0' }
+    steps: *shard_steps
+
+  pdfredactionresidue-2:
+    name: Stryker.NET, PdfRedactionResidue-2
+    needs: pdfredactionresidue-1
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: PdfRedactionResidue-2, MUTATE: 'Services/PdfRedactionResidue.cs', PART: '2/3', BREAK_AT: '0' }
+    steps: *shard_steps
+
+  pdfredactionresidue-3:
+    name: Stryker.NET, PdfRedactionResidue-3
+    needs: pdfredactionresidue-2
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: PdfRedactionResidue-3, MUTATE: 'Services/PdfRedactionResidue.cs', PART: '3/3', BREAK_AT: '0' }
+    steps: *shard_steps
+
+  protectedsave-updatecheck:
+    name: Stryker.NET, ProtectedSave-UpdateCheck
+    needs: pdfredactionresidue-3
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: ProtectedSave-UpdateCheck, MUTATE: '**/Services/ProtectedSave.cs,**/Services/UpdateCheckPolicy.cs', PART: '', BREAK_AT: '0' }
+    steps: *shard_steps
+
+  outputguard-unappliedmarks:
+    name: Stryker.NET, OutputGuard-UnappliedMarks
+    needs: protectedsave-updatecheck
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: OutputGuard-UnappliedMarks, MUTATE: '**/Services/OutputGuard.cs,**/Services/UnappliedMarks.cs', PART: '', BREAK_AT: '0' }
+    steps: *shard_steps
+
+  encryptionscan-redactionpictures:
+    name: Stryker.NET, EncryptionScan-RedactionPictures
+    needs: outputguard-unappliedmarks
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: EncryptionScan-RedactionPictures, MUTATE: '**/Services/PdfEncryptionScan.cs,**/Services/PdfRedactionPictures.cs', PART: '', BREAK_AT: '0' }
     steps: *shard_steps

@@ -1,4 +1,11 @@
-# Files that are NEW in a push, live under Services/, Diagnostics/ or Models/, and are deliberately not compiled
-# into the tests/PdfCore harness (so the changed-line coverage gate cannot measure them). One repo-relative path
-# per line; text after # is the reason. Empty today: new logic goes into the harness with tests. A WPF window
-# or other UI-only file belongs here only with a reason that says why the harness cannot compile it.
+# Exceptions for app files that are NOT compiled into the tests/PdfCore harness, so that nothing measures their
+# coverage (the WPF windows at the root, Controls/, some of Services/ and so on). scripts/ci/coverage_gate.py
+# reads this; one repo-relative path per line, text after # is the reason.
+#
+#   path max=N  # reason   the file may take up to N added or changed code lines in a push (without an entry
+#                          the limit is 40; blank, comment-only and brace-only lines do not count). Needs a
+#                          reason. It counts only in the push that adds or changes its line; remove it afterwards.
+#   path        # reason   excuses a NEW file only, as when a new Services/, Diagnostics/ or Models/ file cannot
+#                          be compiled into the harness. It gives a later change no budget.
+#
+# Empty today: new logic goes into the harness with tests.
