@@ -4,7 +4,7 @@ name: mutation
 #
 # Stryker.NET 5.2.0 mutates the real Services/*.cs files, which the tests/PdfCore harness compiles in, and
 # the harness (wrapped as one VSTest test in tests/PdfCoreStryker) decides whether each mutant is killed.
-# Config: stryker-config.json. Each shard's break (matrix below) is its measured score minus 5, from run 83 on
+# Config: stryker-config.json. Each shard's break (BREAK_AT below) is its measured score minus 5, from run 83 on
 # main (2026-12-21), and only rises. The three ContextMenuModel shards stay at 0 until their first run measures them.
 # Stryker refuses to start when a shard's break is above thresholds.low in the config, so keep low at or above every break.
 #
@@ -15,8 +15,9 @@ name: mutation
 # job cap is 180 min and a mutant costs about 0.57 min wall (run 70, 2026-12-14: 91 mutants in 52 min after about
 # 17 min of prep), so one job fits about 250 mutants and the 12 files are about 1,550. The harness runs in the test
 # host with the DjVu checks skipped (tests/PdfCoreStryker), which is what made mutants killable at all.
-# Break: the first shard passes --break-at 70 (the score of run 70 minus 5); the other 10 run report-only (--break-at 0) until a sharded
-# run has measured each file, then a follow-up PR sets each shard's break to its score minus 5.
+# One shard at a time (Derek, 2026-12-26): each job `needs` the one before it, and `if: always()` lets it start
+# whether that one passed or failed. Forgejo documents the order of `needs`; it does not document `max-parallel`.
+# All jobs share the first job's steps through a YAML alias; only their env differs.
 #
 # Not a push or pull_request job, so Dependabot never starts it. The report is kept as a run artifact.
 
@@ -39,28 +40,12 @@ env:
   STRYKER_VERSION: '5.2.0'
 
 jobs:
-  stryker:
-    name: Stryker.NET, ${{ matrix.shard }}
+  probe:
+    name: Stryker.NET, probe
     runs-on: tdp-linux
     timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { shard: probe,               mutate: '**/Services/WindowFitMath.cs,**/Services/SplitLayout.cs', break: '70' }
-          - { shard: MergePlan,           mutate: '**/Services/MergePlan.cs',           break: '78' }
-          - { shard: SpreadRows,          mutate: '**/Services/SpreadRows.cs',          break: '78' }
-          - { shard: MarkArrange,         mutate: '**/Services/MarkArrange.cs',         break: '80' }
-          - { shard: ContextMenuModel-1,  mutate: 'Services/ContextMenuModel.cs', lines: '1-231', break: '0' }
-          - { shard: ContextMenuModel-2,  mutate: 'Services/ContextMenuModel.cs', lines: '232-374', break: '0' }
-          - { shard: ContextMenuModel-3,  mutate: 'Services/ContextMenuModel.cs', lines: '375-489', break: '0' }
-          - { shard: MenuLayouts,         mutate: '**/Services/MenuLayouts.cs',         break: '74' }
-          - { shard: WindowPlacementMath, mutate: '**/Services/WindowPlacementMath.cs', break: '62' }
-          - { shard: ZoomAnchorMath,      mutate: '**/Services/ZoomAnchorMath.cs',      break: '73' }
-          - { shard: PageRangeSpec,       mutate: '**/Services/PageRangeSpec.cs',       break: '86' }
-          - { shard: FilePathPolicy,      mutate: '**/Services/FilePathPolicy.cs',      break: '46' }
-          - { shard: FlattenResolution,   mutate: '**/Services/FlattenResolution.cs',   break: '70' }
-    steps:
+    env: { SHARD: probe, MUTATE: '**/Services/WindowFitMath.cs,**/Services/SplitLayout.cs', LINES_ONLY: '', BREAK_AT: '70' }
+    steps: &shard_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -85,7 +70,7 @@ jobs:
       - name: Install Stryker.NET (pinned)
         run: dotnet tool install dotnet-stryker --version "$STRYKER_VERSION" --tool-path "$RUNNER_TEMP/tools"
 
-      - name: Mutation run (${{ matrix.shard }})
+      - name: Mutation run
         run: |
           set -euo pipefail
           DOTNET_ROOT="$(dirname "$(readlink -f "$(command -v dotnet)")")"
@@ -94,22 +79,22 @@ jobs:
           # context, which refuses test-projects. The harness project is found through the ProjectReference.
           cd tests/PdfCoreStryker
           echo "Stryker starts at $(date -u +%H:%M:%SZ); the job timer started earlier (checkout, baseline test and build use the first ~30 min)"
-          IFS=',' read -r -a MUT <<< "${{ matrix.mutate }}"
+          IFS=',' read -r -a MUT <<< "$MUTATE"
           ARGS=()
           # A shard with `lines` covers part of one file. Stryker's {a..b} counts characters, so convert.
-          if [ -n "${{ matrix.lines }}" ]; then
-            MUT=("$(cd "$GITHUB_WORKSPACE" && python3 -I scripts/ci/stryker_span.py "${{ matrix.mutate }}" "${{ matrix.lines }}")")
-            [ -n "${MUT[0]}" ] || { echo "::error::no span for ${{ matrix.shard }}"; exit 1; }
+          if [ -n "$LINES_ONLY" ]; then
+            MUT=("$(cd "$GITHUB_WORKSPACE" && python3 -I scripts/ci/stryker_span.py "$MUTATE" "$LINES_ONLY")")
+            [ -n "${MUT[0]}" ] || { echo "::error::no span for $SHARD"; exit 1; }
           fi
           echo "mutating: ${MUT[*]}"
           for m in "${MUT[@]}"; do ARGS+=(--mutate "$m"); done
-          "$RUNNER_TEMP/tools/dotnet-stryker" --config-file "$GITHUB_WORKSPACE/stryker-config.json" "${ARGS[@]}" --break-at ${{ matrix.break }} --output "$RUNNER_TEMP/stryker"
+          "$RUNNER_TEMP/tools/dotnet-stryker" --config-file "$GITHUB_WORKSPACE/stryker-config.json" "${ARGS[@]}" --break-at "$BREAK_AT" --output "$RUNNER_TEMP/stryker"
 
       - name: Upload the report (html + json)
         if: always()
         uses: actions/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5 # v3.2.1
         with:
-          name: mutation-report-${{ matrix.shard }}
+          name: mutation-report-${{ env.SHARD }}
           path: |
             ${{ runner.temp }}/stryker/**/reports/mutation-report.html
             ${{ runner.temp }}/stryker/**/reports/mutation-report.json
@@ -137,3 +122,111 @@ jobs:
               sys.exit(1)
           print("mutation score: %.2f%%" % (100.0 * killed / valid))
           PY
+
+  mergeplan:
+    name: Stryker.NET, MergePlan
+    needs: probe
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: MergePlan, MUTATE: '**/Services/MergePlan.cs', LINES_ONLY: '', BREAK_AT: '78' }
+    steps: *shard_steps
+
+  spreadrows:
+    name: Stryker.NET, SpreadRows
+    needs: mergeplan
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: SpreadRows, MUTATE: '**/Services/SpreadRows.cs', LINES_ONLY: '', BREAK_AT: '78' }
+    steps: *shard_steps
+
+  markarrange:
+    name: Stryker.NET, MarkArrange
+    needs: spreadrows
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: MarkArrange, MUTATE: '**/Services/MarkArrange.cs', LINES_ONLY: '', BREAK_AT: '80' }
+    steps: *shard_steps
+
+  contextmenumodel-1:
+    name: Stryker.NET, ContextMenuModel-1
+    needs: markarrange
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: ContextMenuModel-1, MUTATE: 'Services/ContextMenuModel.cs', LINES_ONLY: '1-231', BREAK_AT: '0' }
+    steps: *shard_steps
+
+  contextmenumodel-2:
+    name: Stryker.NET, ContextMenuModel-2
+    needs: contextmenumodel-1
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: ContextMenuModel-2, MUTATE: 'Services/ContextMenuModel.cs', LINES_ONLY: '232-374', BREAK_AT: '0' }
+    steps: *shard_steps
+
+  contextmenumodel-3:
+    name: Stryker.NET, ContextMenuModel-3
+    needs: contextmenumodel-2
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: ContextMenuModel-3, MUTATE: 'Services/ContextMenuModel.cs', LINES_ONLY: '375-489', BREAK_AT: '0' }
+    steps: *shard_steps
+
+  menulayouts:
+    name: Stryker.NET, MenuLayouts
+    needs: contextmenumodel-3
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: MenuLayouts, MUTATE: '**/Services/MenuLayouts.cs', LINES_ONLY: '', BREAK_AT: '74' }
+    steps: *shard_steps
+
+  windowplacementmath:
+    name: Stryker.NET, WindowPlacementMath
+    needs: menulayouts
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: WindowPlacementMath, MUTATE: '**/Services/WindowPlacementMath.cs', LINES_ONLY: '', BREAK_AT: '62' }
+    steps: *shard_steps
+
+  zoomanchormath:
+    name: Stryker.NET, ZoomAnchorMath
+    needs: windowplacementmath
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: ZoomAnchorMath, MUTATE: '**/Services/ZoomAnchorMath.cs', LINES_ONLY: '', BREAK_AT: '73' }
+    steps: *shard_steps
+
+  pagerangespec:
+    name: Stryker.NET, PageRangeSpec
+    needs: zoomanchormath
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: PageRangeSpec, MUTATE: '**/Services/PageRangeSpec.cs', LINES_ONLY: '', BREAK_AT: '86' }
+    steps: *shard_steps
+
+  filepathpolicy:
+    name: Stryker.NET, FilePathPolicy
+    needs: pagerangespec
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: FilePathPolicy, MUTATE: '**/Services/FilePathPolicy.cs', LINES_ONLY: '', BREAK_AT: '46' }
+    steps: *shard_steps
+
+  flattenresolution:
+    name: Stryker.NET, FlattenResolution
+    needs: filepathpolicy
+    if: always()
+    runs-on: tdp-linux
+    timeout-minutes: 180
+    env: { SHARD: FlattenResolution, MUTATE: '**/Services/FlattenResolution.cs', LINES_ONLY: '', BREAK_AT: '70' }
+    steps: *shard_steps
