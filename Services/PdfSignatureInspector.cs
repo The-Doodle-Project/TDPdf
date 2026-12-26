@@ -81,7 +81,7 @@ namespace TDPdf.Services
     }
 
     /// <summary>
-    /// Reads what a PDF's digital signatures state, for Verify Signatures and Document Info
+    /// Reads what a PDF's digital signatures state, for Signature Details and Document Info
     /// (design §6 Phase 5). <b>A read, not a validation</b> (design §7.1 / decision Q4): it decodes
     /// the CMS container only to read the certificate subject and the claimed times, and never calls
     /// <c>CheckSignature</c>, builds a chain, checks revocation or hashes the covered bytes. What it
@@ -461,7 +461,7 @@ namespace TDPdf.Services
 namespace TDPdf.Services
 {
     /// <summary>
-    /// The sentences Verify Signatures and Document Info show for a <see cref="SignatureObservations"/>.
+    /// The sentences Signature Details and Document Info show for a <see cref="SignatureObservations"/>.
     /// Every one is framed as what the file <em>states</em>; none says, or implies, that a signature
     /// is valid, trusted or verified (design §7.1). WPF-free so tests/PdfCore can hold it to that.
     /// </summary>

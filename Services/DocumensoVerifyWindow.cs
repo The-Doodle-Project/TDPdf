@@ -6,7 +6,7 @@ using static TDPdf.Services.DocumensoUi;
 namespace TDPdf.Services
 {
     /// <summary>
-    /// File ▸ Electronic Signature ▸ Verify Signatures (design §6 Phase 5): what the open file's
+    /// File ▸ Electronic Signature ▸ Signature Details (design §6 Phase 5): what the open file's
     /// signatures state, the server's evidence for a request this device sent, and a way to the
     /// user's PDF reader for an actual check.
     /// </summary>
@@ -42,7 +42,7 @@ namespace TDPdf.Services
 
         internal static void Show(Window? owner, Inputs inputs)
         {
-            var (win, root, closeBtn) = CreateShell(owner, "Verify Signatures", 620);
+            var (win, root, closeBtn) = CreateShell(owner, "Signature Details", 620);
             var body = new StackPanel { Margin = new Thickness(20, 12, 20, 4) };
             var scroller = new ScrollViewer
             {
@@ -122,7 +122,7 @@ namespace TDPdf.Services
             var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(20, 10, 20, 16) };
             if (inputs.OpenInReader is { } openInReader)
             {
-                var reader = MakeButton(owner, "Open in your PDF reader for full validation", primary: false);
+                var reader = MakeButton(owner, "Open in your PDF reader", primary: false);
                 reader.ToolTip = "A PDF reader that verifies signatures (such as Adobe Acrobat Reader) checks the signature, the certificate chain and the timestamp.";
                 reader.Click += (_, _) => Say(openInReader(win), "TextSecondary");
                 footer.Children.Add(reader);

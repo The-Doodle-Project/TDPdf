@@ -72,7 +72,7 @@ namespace TDPdf
         /// </para>
         /// <para>
         /// A signed copy's SHA-256 is recorded against the envelope (when this device sent it), so
-        /// Verify Signatures can later recognise that exact file without guessing from its name.
+        /// Signature Details can later recognise that exact file without guessing from its name.
         /// </para>
         /// <para>
         /// An envelope can hold more than one document; TDPdf sends exactly one, so the first item

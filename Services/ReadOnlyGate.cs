@@ -24,7 +24,7 @@ namespace TDPdf.Services
         {
             // File
             "open", "close", "reopen closed tab", "print", "export pages as images", "export tables to csv",
-            "extract pages", "document info", "attachments", "exit", "electronic signature", "verify signatures",
+            "extract pages", "document info", "attachments", "exit", "electronic signature", "signature details",
             // Edit
             "find", "copy", "select all", "edit menu",
             // Tools

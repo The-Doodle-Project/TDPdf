@@ -9,7 +9,7 @@ using PdfSharpCore.Pdf.IO;
 using TDPdf.Services;
 
 /// <summary>
-/// Pins <see cref="PdfSignatureInspector"/> — Verify Signatures' read of what a signature states —
+/// Pins <see cref="PdfSignatureInspector"/> — Signature Details' read of what a signature states —
 /// against PDFs signed here, the way Documenso's sealer (<c>@libpdf/core</c> 0.4.2) signs: an
 /// incremental-update-free file whose one AcroForm field is a merged field + widget with
 /// <c>/FT /Sig</c> and a <c>/V</c> signature dictionary (<c>/Type /Sig</c>, <c>/Filter
@@ -30,7 +30,7 @@ internal static class SignatureInspect
     public static void Run(Action<string, bool, string> Check, string tmp)
     {
         Console.WriteLine();
-        Console.WriteLine("Digital signatures — what they state (Verify Signatures)");
+        Console.WriteLine("Digital signatures — what they state (Signature Details)");
 
         using var signerKey = RSA.Create(2048);
         var req = new CertificateRequest("CN=Test Signer, E=signer@example.com, O=TDPdf Tests", signerKey,
@@ -161,6 +161,8 @@ internal static class SignatureInspect
                   !Regex.IsMatch(line, @"\b(valid|verified|trusted|authentic|genuine)\b", RegexOptions.IgnoreCase), line);
         }
 
+        NoVerificationClaim(Check);
+
         // ── Primitives ─────────────────────────────────────────────────────────────────────
         Check("PDF date with offset", PdfSignatureInspector.ParsePdfDate("D:20261010143000-05'00'")
               == new DateTimeOffset(2026, 10, 10, 14, 30, 0, TimeSpan.FromHours(-5)), "");
@@ -205,6 +207,77 @@ internal static class SignatureInspect
         Check("ranges not starting at 0 are not 'covered'", PdfSignatureInspector.CoversWholeFile(new long[] { 5, 10, 20, 80 }, file) is null, "");
         Check("ranges with no gap are not 'covered'", PdfSignatureInspector.CoversWholeFile(new long[] { 0, 10, 10, 90 }, file) is null, "");
         Check("ranges ending early are an update", PdfSignatureInspector.CoversWholeFile(new long[] { 0, 10, 20, 50 }, Enumerable.Repeat((byte)'x', 100).ToArray()) == false, "");
+    }
+
+    /// <summary>
+    /// No sentence a person reads may claim TDPdf verifies signatures: it reads what they state and
+    /// checks nothing. Scans the shipped source's string literals, the XAML's visible attributes, the
+    /// feature list and the published documents. A sentence about another program's check (a PDF
+    /// reader, Adobe Acrobat) is true and allowed.
+    /// </summary>
+    private static void NoVerificationClaim(Action<string, bool, string> Check)
+    {
+        static bool Claims(string text)
+        {
+            string t = text.Replace("_", "");
+            const string verb = @"\bverif(y|ies|ied|ying|ication)\b";
+            const string noun = @"\bsignatures?\b";
+            bool claim = Regex.IsMatch(t, $@"{verb}[^.!?]{{0,30}}{noun}|{noun}[^.!?]{{0,30}}{verb}|\bvalidates? (the |your |a )?signatures?\b", RegexOptions.IgnoreCase);
+            bool anotherProgram = Regex.IsMatch(t, @"Acrobat|PDF reader") && !Regex.IsMatch(t, @"TDPdf (can )?(verif|validat)", RegexOptions.IgnoreCase);
+            return claim && !anotherProgram;
+        }
+
+        Check("claim detector: flags the menu, a status line and a flat claim",
+              Claims("_Verify Signatures…") && Claims("Verify Signatures reads the file on disk.") && Claims("TDPdf verifies signatures like Adobe Acrobat."), "");
+        Check("claim detector: allows another program's check and unrelated verification",
+              !Claims("A PDF reader that verifies signatures (such as Adobe Acrobat Reader) checks them.")
+              && !Claims("Post-copy verification failed.") && !Claims("Signature _Details…"), "");
+
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "TDPdf.csproj"))) root = root.Parent;
+        Check("claim scan: the repository root is found", root is not null, AppContext.BaseDirectory);
+        if (root is null) return;
+
+        var seen = new List<(string Where, string Text)>();
+        var folders = new[] { "Services", "Models", "Controls", "ViewModels", "Diagnostics", "Themes" };
+        var sources = Directory.GetFiles(root.FullName)
+            .Concat(folders.Select(f => Path.Combine(root.FullName, f)).Where(Directory.Exists)
+                .SelectMany(f => Directory.GetFiles(f, "*", SearchOption.AllDirectories)));
+        foreach (var file in sources)
+        {
+            string name = Path.GetRelativePath(root.FullName, file);
+            if (file.EndsWith(".cs", StringComparison.Ordinal))
+            {
+                string code = string.Join("\n", File.ReadAllLines(file).Where(l => !l.TrimStart().StartsWith("//", StringComparison.Ordinal)));
+                code = Regex.Replace(code, "\"\\s*\\+\\s*\\$?\"", "");   // "a " + "b" is one sentence
+                foreach (Match m in Regex.Matches(code, "\"(?:\\\\.|[^\"\\\\\\r\\n])*\""))
+                    seen.Add((name, m.Value));
+            }
+            else if (file.EndsWith(".xaml", StringComparison.Ordinal))
+            {
+                foreach (Match m in Regex.Matches(File.ReadAllText(file), "\\b(Header|ToolTip|Content|Text|Title|AutomationProperties\\.\\w+)=\"([^\"]*)\""))
+                    seen.Add((name, m.Groups[2].Value));
+            }
+        }
+        using (var features = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(root.FullName, "presence", "features.json"))))
+            foreach (var f in features.RootElement.GetProperty("features").EnumerateArray())
+                foreach (var field in new[] { "name", "summary" })
+                    seen.Add(("presence/features.json", f.GetProperty(field).GetString() ?? ""));
+        foreach (var doc in new[] { "PRIVACY.md", "README.md" })
+            foreach (var paragraph in Regex.Split(File.ReadAllText(Path.Combine(root.FullName, doc)).Replace("\r", ""), "\n\\s*\n"))
+                seen.Add((doc, paragraph.Replace('\n', ' ')));
+
+        Check("claim scan: it read the app's strings", seen.Count > 2000 && seen.Any(x => x.Where == "MainWindow.xaml") && seen.Any(x => x.Text.Contains("does not check them")), $"{seen.Count}");
+        var claims = seen.Where(x => Claims(x.Text)).Select(x => $"{x.Where}: {x.Text}").ToList();
+        Check("no user-visible string claims TDPdf verifies signatures", claims.Count == 0, string.Join(" | ", claims));
+
+        string xaml = File.ReadAllText(Path.Combine(root.FullName, "MainWindow.xaml"));
+        var menu = Regex.Match(xaml, "x:Name=\"ESignatureMenuItem\".*?<!-- #224", RegexOptions.Singleline).Value;
+        var headers = Regex.Matches(menu, "x:Name=\"ESign\\w+MenuItem\"\\s+Header=\"([^\"]*)\"").Select(m => m.Groups[1].Value).ToList();
+        var keys = headers.Select(h => Regex.Match(h, "_(.)").Groups[1].Value.ToUpperInvariant()).ToList();
+        Check("the menu names the command Signature Details", headers.Contains("Signature _Details…"), string.Join(" | ", headers));
+        Check("Electronic Signature access keys are distinct", keys.Count >= 5 && keys.All(k => k.Length == 1) && keys.Distinct().Count() == keys.Count, string.Join(",", keys));
+        Check("Signature Details stays usable in the read-only view", ReadOnlyGate.IsMenuCommandAllowed("Signature _Details…"), "");
     }
 
     /// <summary>

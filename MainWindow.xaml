@@ -1195,7 +1195,7 @@
                         <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xE896;"/></MenuItem.Icon>
                     </MenuItem>
                     <Separator/>
-                    <MenuItem x:Name="ESignVerifyMenuItem"   Header="_Verify Signatures…"   Click="ESignVerify_Click">
+                    <MenuItem x:Name="ESignVerifyMenuItem"   Header="Signature _Details…"   Click="ESignVerify_Click">
                         <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xEA18;"/></MenuItem.Icon>
                     </MenuItem>
                 </MenuItem>
