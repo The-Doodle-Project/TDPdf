@@ -9,7 +9,7 @@ name: mutation
 # Stryker refuses to start when a shard's break is above thresholds.low in the config, so keep low at or above every break.
 #
 # Weekly slot: Friday 01:17 UTC (quality-adoption.md: one property per slot), plus manual runs.
-# Runs on tdp-linux (doodlemanage / doodledeutsch). NEVER on m4, never on the k3s cluster.
+# Runs on tdp-linux-batch (doodlemanage2, for long jobs), so it never holds a general tdp-linux slot. NEVER on m4, never on the k3s cluster.
 #
 # Sharded (TDP-1073): one job per file (the first shard is the two files that already have a score), because the
 # job cap is 180 min and a mutant costs about 0.57 min wall (run 70, 2026-12-14: 91 mutants in 52 min after about
@@ -31,7 +31,7 @@ permissions:
 
 concurrency:
   group: mutation
-  cancel-in-progress: false
+  cancel-in-progress: true   # a newer run replaces an older one; both would test the same files
 
 env:
   DOTNET_NOLOGO: '1'
@@ -42,7 +42,7 @@ env:
 jobs:
   probe:
     name: Stryker.NET, probe
-    runs-on: tdp-linux
+    runs-on: tdp-linux-batch
     timeout-minutes: 180
     env: { SHARD: probe, MUTATE: '**/Services/WindowFitMath.cs,**/Services/SplitLayout.cs', LINES_ONLY: '', BREAK_AT: '70' }
     steps: &shard_steps
@@ -120,6 +120,11 @@ jobs:
           if valid == 0 or killed == 0:
               print("::error::no mutant was tested or killed (killed+timeout=%d, tested=%d); the run proves nothing" % (killed, valid))
               sys.exit(1)
+          # A timeout counts as a kill, so a run whose time limit is too short scores 100 and proves nothing
+          # (run 132: 90 of 91). Real endless loops were at most 9 percent in the runs before it.
+          if c.get("Timeout", 0) > 0.25 * valid:
+              print("::error::%d of %d mutants timed out; the time limit is too short (additional-timeout in stryker-config.json), this is not a score" % (c["Timeout"], valid))
+              sys.exit(1)
           print("mutation score: %.2f%%" % (100.0 * killed / valid))
           PY
 
@@ -127,7 +132,7 @@ jobs:
     name: Stryker.NET, MergePlan
     needs: probe
     if: always()
-    runs-on: tdp-linux
+    runs-on: tdp-linux-batch
     timeout-minutes: 180
     env: { SHARD: MergePlan, MUTATE: '**/Services/MergePlan.cs', LINES_ONLY: '', BREAK_AT: '78' }
     steps: *shard_steps
@@ -136,7 +141,7 @@ jobs:
     name: Stryker.NET, SpreadRows
     needs: mergeplan
     if: always()
-    runs-on: tdp-linux
+    runs-on: tdp-linux-batch
     timeout-minutes: 180
     env: { SHARD: SpreadRows, MUTATE: '**/Services/SpreadRows.cs', LINES_ONLY: '', BREAK_AT: '78' }
     steps: *shard_steps
@@ -145,7 +150,7 @@ jobs:
     name: Stryker.NET, MarkArrange
     needs: spreadrows
     if: always()
-    runs-on: tdp-linux
+    runs-on: tdp-linux-batch
     timeout-minutes: 180
     env: { SHARD: MarkArrange, MUTATE: '**/Services/MarkArrange.cs', LINES_ONLY: '', BREAK_AT: '80' }
     steps: *shard_steps
@@ -154,7 +159,7 @@ jobs:
     name: Stryker.NET, ContextMenuModel-1
     needs: markarrange
     if: always()
-    runs-on: tdp-linux
+    runs-on: tdp-linux-batch
     timeout-minutes: 180
     env: { SHARD: ContextMenuModel-1, MUTATE: 'Services/ContextMenuModel.cs', LINES_ONLY: '1-231', BREAK_AT: '0' }
     steps: *shard_steps
@@ -163,7 +168,7 @@ jobs:
     name: Stryker.NET, ContextMenuModel-2
     needs: contextmenumodel-1
     if: always()
-    runs-on: tdp-linux
+    runs-on: tdp-linux-batch
     timeout-minutes: 180
     env: { SHARD: ContextMenuModel-2, MUTATE: 'Services/ContextMenuModel.cs', LINES_ONLY: '232-374', BREAK_AT: '0' }
     steps: *shard_steps
@@ -172,7 +177,7 @@ jobs:
     name: Stryker.NET, ContextMenuModel-3
     needs: contextmenumodel-2
     if: always()
-    runs-on: tdp-linux
+    runs-on: tdp-linux-batch
     timeout-minutes: 180
     env: { SHARD: ContextMenuModel-3, MUTATE: 'Services/ContextMenuModel.cs', LINES_ONLY: '375-489', BREAK_AT: '0' }
     steps: *shard_steps
@@ -181,7 +186,7 @@ jobs:
     name: Stryker.NET, MenuLayouts
     needs: contextmenumodel-3
     if: always()
-    runs-on: tdp-linux
+    runs-on: tdp-linux-batch
     timeout-minutes: 180
     env: { SHARD: MenuLayouts, MUTATE: '**/Services/MenuLayouts.cs', LINES_ONLY: '', BREAK_AT: '74' }
     steps: *shard_steps
@@ -190,7 +195,7 @@ jobs:
     name: Stryker.NET, WindowPlacementMath
     needs: menulayouts
     if: always()
-    runs-on: tdp-linux
+    runs-on: tdp-linux-batch
     timeout-minutes: 180
     env: { SHARD: WindowPlacementMath, MUTATE: '**/Services/WindowPlacementMath.cs', LINES_ONLY: '', BREAK_AT: '62' }
     steps: *shard_steps
@@ -199,7 +204,7 @@ jobs:
     name: Stryker.NET, ZoomAnchorMath
     needs: windowplacementmath
     if: always()
-    runs-on: tdp-linux
+    runs-on: tdp-linux-batch
     timeout-minutes: 180
     env: { SHARD: ZoomAnchorMath, MUTATE: '**/Services/ZoomAnchorMath.cs', LINES_ONLY: '', BREAK_AT: '73' }
     steps: *shard_steps
@@ -208,7 +213,7 @@ jobs:
     name: Stryker.NET, PageRangeSpec
     needs: zoomanchormath
     if: always()
-    runs-on: tdp-linux
+    runs-on: tdp-linux-batch
     timeout-minutes: 180
     env: { SHARD: PageRangeSpec, MUTATE: '**/Services/PageRangeSpec.cs', LINES_ONLY: '', BREAK_AT: '86' }
     steps: *shard_steps
@@ -217,7 +222,7 @@ jobs:
     name: Stryker.NET, FilePathPolicy
     needs: pagerangespec
     if: always()
-    runs-on: tdp-linux
+    runs-on: tdp-linux-batch
     timeout-minutes: 180
     env: { SHARD: FilePathPolicy, MUTATE: '**/Services/FilePathPolicy.cs', LINES_ONLY: '', BREAK_AT: '46' }
     steps: *shard_steps
@@ -226,7 +231,7 @@ jobs:
     name: Stryker.NET, FlattenResolution
     needs: filepathpolicy
     if: always()
-    runs-on: tdp-linux
+    runs-on: tdp-linux-batch
     timeout-minutes: 180
     env: { SHARD: FlattenResolution, MUTATE: '**/Services/FlattenResolution.cs', LINES_ONLY: '', BREAK_AT: '70' }
     steps: *shard_steps
