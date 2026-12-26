@@ -14,6 +14,10 @@ inputs:
   priority:
     description: ntfy priority (default, high, urgent).
     default: high
+  message:
+    description: Text to send above the run link. Empty keeps the plain "<workflow> failed" line.
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
@@ -22,10 +26,11 @@ runs:
         NTFY_URL: ${{ inputs.ntfy-url }}
         TITLE: ${{ inputs.title }}
         PRIORITY: ${{ inputs.priority }}
+        MESSAGE: ${{ inputs.message }}
       run: |
         set -uo pipefail
         [ -n "${NTFY_URL:-}" ] || { echo "::warning::NTFY_URL not set; no alert sent"; exit 0; }
-        TEXT="${GITHUB_WORKFLOW} failed on ${GITHUB_REF_NAME} (${GITHUB_EVENT_NAME}).
+        TEXT="${MESSAGE:-${GITHUB_WORKFLOW} failed on ${GITHUB_REF_NAME} (${GITHUB_EVENT_NAME}).}
         Commit ${GITHUB_SHA:0:7} - ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_NUMBER}"
         curl -sS -m 20 -X POST -H "Title: ${TITLE}" -H "Priority: ${PRIORITY}" \
           -H 'Tags: rotating_light' --data "$TEXT" "$NTFY_URL" >/dev/null \
