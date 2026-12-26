@@ -6,6 +6,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 
 ## [Unreleased]
 
+### Changed
+
+- "Verify Signatures" is now called "Signature Details". It shows what a signature states. TDPdf does not check that a signature is genuine; a PDF reader such as Adobe Acrobat Reader does.
+
+### Fixed
+
+- Redacting with "Include partly covered objects" off asks to turn the page into a picture when a mark covers only part of a drawing, so the marked part is painted out. The drawing was left as it was.
+
 ## [3.1.0.0] - 2026-12-25
 
 Chosen from what upstream KillerPDF changed in 1.9.8 to 2.0.1, built on TDPdf's own code.
