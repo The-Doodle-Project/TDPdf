@@ -134,6 +134,29 @@ namespace TDPdf.Services
             }
         }
 
+        /// <summary>Which save a status is for.</summary>
+        internal enum SaveKind { InPlace, SaveAs }
+
+        /// <summary>
+        /// After a save has succeeded: whether the written file is still protected, and the status
+        /// to show. When it is not kept and the document was protected, the tab must forget the
+        /// protection, because from here on its file has none.
+        /// </summary>
+        /// <param name="protection">What the save re-applied; null when it could not be reproduced.</param>
+        /// <param name="removingPassword">The user asked for the password to be removed.</param>
+        /// <param name="status">The status of the save itself.</param>
+        internal static (bool Kept, string Status) AfterSave(
+            SaveKind kind, bool wasProtected, PdfProtection? protection, bool removingPassword,
+            string fileName, string status)
+        {
+            if (!wasProtected) return (false, status);
+            if (!removingPassword && protection is not null) return (true, status + KeptNote(protection));
+            // #149: the written file carries no password. Say so rather than dropping it silently.
+            return removingPassword && kind == SaveKind.InPlace
+                ? (false, $"Password protection removed from {fileName}")
+                : (false, status + " (password protection removed)");
+        }
+
         /// <summary>The status-bar note for a save that kept the file's protection.</summary>
         internal static string KeptNote(PdfProtection p)
         {

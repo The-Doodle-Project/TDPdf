@@ -67,6 +67,7 @@
     <Compile Include="..\..\Services\PdfPageImageEncoder.cs" />
     <Compile Include="..\..\Services\PdfPageRasterizer.cs" />
     <Compile Include="..\..\Services\PdfRedaction.cs" />
+    <Compile Include="..\..\Services\RedactionFlow.cs" />
     <Compile Include="..\..\Services\PdfRedactionResidue.cs" />
     <Compile Include="..\..\Services\PdfRedactionHidden.cs" />
     <Compile Include="..\..\Services\PdfRedactionPictures.cs" />

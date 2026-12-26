@@ -19,6 +19,16 @@ namespace TDPdf.Services
     /// </remarks>
     internal static partial class PdfRedaction
     {
+        /// <summary>Why a page can only be redacted by rasterising it.</summary>
+        internal enum RasterReason
+        {
+            /// <summary>The marked content is part of an image or a grouped drawing.</summary>
+            PictureOrGroup,
+
+            /// <summary>A mark covers only part of a drawing, which is being kept whole.</summary>
+            PartlyCoveredDrawing,
+        }
+
         internal sealed class Request
         {
             /// <summary>Redaction rectangles in PDF page space (points, origin bottom-left).</summary>
@@ -72,8 +82,8 @@ namespace TDPdf.Services
             internal bool SurvivorsAreAnnotations { get; set; }
 
             /// <summary>
-            /// Pages where a mark falls inside an image, or on part of a form (a group of objects),
-            /// so removing objects cannot clear it.
+            /// Pages where a mark falls inside an image, on part of a form (a group of objects), or
+            /// on part of a drawing that is being kept, so removing objects cannot clear it.
             /// </summary>
             /// <remarks>
             /// The signature of a scanned document: the page is one big image and every mark
@@ -83,6 +93,13 @@ namespace TDPdf.Services
             /// output was NOT written.
             /// </remarks>
             internal IReadOnlyList<int> PagesNeedingRaster { get; set; } = Array.Empty<int>();
+
+            /// <summary>Why each of <see cref="PagesNeedingRaster"/> is listed, where it is not an image or group.</summary>
+            internal IReadOnlyDictionary<int, RasterReason> RasterReasons { get; set; }
+                = new Dictionary<int, RasterReason>();
+
+            internal RasterReason ReasonFor(int page) =>
+                RasterReasons.TryGetValue(page, out var reason) ? reason : RasterReason.PictureOrGroup;
 
             /// <summary>Pages that were rasterised, and so no longer carry text.</summary>
             internal IReadOnlyList<int> Rasterized { get; set; } = Array.Empty<int>();
@@ -144,26 +161,32 @@ namespace TDPdf.Services
                 //    the engine deliberately refused to delete it (deleting a page-sized scan to
                 //    redact a name in it is not a trade anyone would accept). The same goes for a
                 //    scan placed as a stamp: it is an annotation, and step 3 would take the whole of
-                //    it. Content inside a partly covered form cannot be taken out either. There is
-                //    nothing useful to write here, so stop and hand the caller the pages involved,
-                //    all of them at once.
+                //    it. Content inside a partly covered form cannot be taken out either. A drawing that
+                //    is kept because partly covered objects are excluded is still showing what was
+                //    marked too: everything left that way which is not text (text is checked letter by
+                //    letter in step 6) counts, whatever its type. There is nothing useful to write
+                //    here, so stop and hand the caller the pages involved, all of them at once.
                 var picturePages = FindPartlyCoveredPictures(srcPath, request.RectsByPage);
-                var rasterPages = removal.Partial
+                var pictureOrGroup = removal.Partial
                     .Where(p => p.ObjectType == PdfiumInterop.PageObjImage)
                     .Select(p => p.PageIndex)
                     .Concat(removal.NeedsRaster)
                     .Concat(picturePages)
+                    .ToHashSet();
+                var rasterPages = removal.Partial
+                    .Where(p => p.ObjectType != PdfiumInterop.PageObjText)
+                    .Select(p => p.PageIndex)
+                    .Concat(pictureOrGroup)
                     .Where(i => !raster.Contains(i))
                     .Distinct()
                     .OrderBy(i => i)
                     .ToList();
                 if (rasterPages.Count > 0)
                 {
+                    var drawingPages = rasterPages.Where(i => !pictureOrGroup.Contains(i)).ToList();
                     result.PagesNeedingRaster = rasterPages;
-                    result.Error =
-                        $"the marked content is part of an image or a grouped drawing on page{(rasterPages.Count == 1 ? "" : "s")} " +
-                        string.Join(", ", rasterPages.Select(i => i + 1)) +
-                        ", which cannot be edited object by object";
+                    result.RasterReasons = drawingPages.ToDictionary(i => i, _ => RasterReason.PartlyCoveredDrawing);
+                    result.Error = NeedsRasterError(rasterPages.Except(drawingPages).ToList(), drawingPages);
                     return result;
                 }
 
@@ -334,6 +357,19 @@ namespace TDPdf.Services
                 TryDelete(attached);
                 TryDelete(pruned);
             }
+        }
+
+        private static string NeedsRasterError(IReadOnlyList<int> pictures, IReadOnlyList<int> drawings)
+        {
+            static string On(IReadOnlyList<int> pages) =>
+                $"on page{(pages.Count == 1 ? "" : "s")} " + string.Join(", ", pages.Select(i => i + 1));
+            var parts = new List<string>();
+            if (pictures.Count > 0)
+                parts.Add($"the marked content is part of an image or a grouped drawing {On(pictures)}, " +
+                          "which cannot be edited object by object");
+            if (drawings.Count > 0)
+                parts.Add($"the mark covers only part of a drawing {On(drawings)}, which is kept whole");
+            return string.Join("; ", parts);
         }
 
         /// <summary>

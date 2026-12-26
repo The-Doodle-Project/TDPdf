@@ -2085,27 +2085,16 @@ namespace TDPdf
                 MarkDirty(false);
                 RecordOriginalFingerprint(_ctx, targetFile);   // our own write is the new baseline
                 _ctx.SignatureStrippedSinceSave = false;   // the file on disk is now unsigned as well
-                if (_ctx.WasProtected)
+                var after = ProtectedSave.AfterSave(ProtectedSave.SaveKind.InPlace, _ctx.WasProtected, _ctx.Protection,
+                    removingPassword, System.IO.Path.GetFileName(targetFile), status);
+                status = after.Status;
+                if (_ctx.WasProtected && !after.Kept)
                 {
-                    if (!removingPassword && _ctx.Protection is { } kept)
-                    {
-                        // The save re-applied the source's password and permissions (ProtectedSave),
-                        // so the file is still protected and so is this tab.
-                        status += ProtectedSave.KeptNote(kept);
-                    }
-                    else
-                    {
-                        // #149: the file on disk no longer carries its password — either the user
-                        // asked (Remove Password), or this document's protection could not be
-                        // reproduced (a PDFium-repaired or rasterized copy). Say so rather than
-                        // dropping it silently, and clear the flags: from here on this tab's file
-                        // is unprotected.
-                        _ctx.WasProtected = false;
-                        _ctx.Protection = null;
-                        status = removingPassword
-                            ? $"Password protection removed from {System.IO.Path.GetFileName(targetFile)}"
-                            : status + " (password protection removed)";
-                    }
+                    // #149: the file on disk no longer carries its password, because the user asked
+                    // (Remove Password) or this document's protection could not be reproduced (a
+                    // PDFium-repaired or rasterized copy). From here on this tab's file is unprotected.
+                    _ctx.WasProtected = false;
+                    _ctx.Protection = null;
                 }
                 SetStatus(status);
             }
@@ -2284,20 +2273,14 @@ namespace TDPdf
                 _ctx.SignatureStrippedSinceSave = false;   // this tab's file is now the unsigned copy
                 SetDisplayName(System.IO.Path.GetFileName(targetFile));
                 if (IsRecentEligiblePath(targetFile)) AddRecentFile(targetFile);
-                if (_ctx.WasProtected)
+                var after = ProtectedSave.AfterSave(ProtectedSave.SaveKind.SaveAs, _ctx.WasProtected, _ctx.Protection,
+                    removingPassword, System.IO.Path.GetFileName(targetFile), status);
+                status = after.Status;
+                if (_ctx.WasProtected && !after.Kept)
                 {
-                    if (!removingPassword && _ctx.Protection is { } kept)
-                    {
-                        // The copy was written with the source's password and permissions.
-                        status += ProtectedSave.KeptNote(kept);
-                    }
-                    else
-                    {
-                        // #149: the saved copy carries no password (asked for, or unreproducible).
-                        _ctx.WasProtected = false;
-                        _ctx.Protection = null;
-                        status += " (password protection removed)";
-                    }
+                    // #149: the saved copy carries no password (asked for, or unreproducible).
+                    _ctx.WasProtected = false;
+                    _ctx.Protection = null;
                 }
                 SetStatus(status);
             }
