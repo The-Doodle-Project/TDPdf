@@ -5464,16 +5464,15 @@ namespace TDPdf
         /// That is the single worst outcome this feature can produce, so it is the one thing the
         /// save path is not allowed to do silently. Returns false to abandon the save.
         /// </remarks>
-        private bool ConfirmSaveWithPendingRedactions()
-        {
-            int marks = PendingRedactionCount;
-            if (marks == 0) return true;
+        private bool ConfirmSaveWithPendingRedactions() =>
+            ConfirmOutputWithPendingRedactions(UnappliedMarks.Output.Save);
 
-            var answer = TdpDialog.ShowYesNo(this,
-                $"{marks} redaction mark{(marks == 1 ? " has" : "s have")} not been applied.\n\n" +
-                "Saving now writes a file that still contains all of the marked content, and the marks " +
-                "themselves are not saved. Use Redact Permanently to remove the content first.",
-                "Save anyway", "Cancel",
+        /// <summary>The same gate for every output that would carry the marked content: extract, export, print.</summary>
+        private bool ConfirmOutputWithPendingRedactions(UnappliedMarks.Output output)
+        {
+            if (UnappliedMarks.BeforeOutput(output, PendingRedactionCount) is not { } ask) return true;
+
+            var answer = TdpDialog.ShowYesNo(this, ask.Text, ask.Accept, "Cancel",
                 "Unapplied Redactions", MessageBoxImage.Warning, defaultToCancel: true);
             return answer == MessageBoxResult.Yes;
         }

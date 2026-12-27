@@ -304,6 +304,7 @@ LineAngleSnapTests.Run(Check);
 SettingsShortcutTests.Run(Check);
 PromptDefaults.Run(Check);
 HandTestFaults.Run(Check);
+OutputWarningsTests.Run(Check);
 RedactThenAdd.Run(Check, tmp);
 BusyFocusTests.Run(Check);
 InstallLockTests.Run(Check, tmp);

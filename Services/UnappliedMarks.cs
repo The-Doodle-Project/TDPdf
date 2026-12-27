@@ -1,8 +1,9 @@
 namespace TDPdf.Services
 {
     /// <summary>
-    /// What TDPdf says before redaction marks that were never applied are thrown away. Someone who marked
-    /// a page may believe the content is gone, so every wording states that it is still in the file.
+    /// What TDPdf says before redaction marks that were never applied are thrown away, or before the
+    /// marked content goes out in a file or on paper. Someone who marked a page may believe the content
+    /// is gone, so every wording states that it is not.
     /// </summary>
     internal static class UnappliedMarks
     {
@@ -33,6 +34,24 @@ namespace TDPdf.Services
                 1 => ("You have unsaved changes. Close TDPdf without saving?", "Close Without Saving"),
                 _ => ($"You have unsaved changes in {unsavedFiles} open files. Close TDPdf without saving?", "Close Without Saving"),
             };
+        }
+
+        internal enum Output { Save, ExtractPages, ExportImages, ExportTables, Print }
+
+        internal static (string Text, string Accept)? BeforeOutput(Output output, int marks)
+        {
+            if (marks <= 0) return null;
+            var (consequence, accept) = output switch
+            {
+                Output.ExtractPages => ("The extracted files would still contain all of the marked content on their pages.", "Extract anyway"),
+                Output.ExportImages => ("The images would still show all of the marked content on their pages.", "Export anyway"),
+                Output.ExportTables => ("The exported tables would still contain any marked text.", "Export anyway"),
+                Output.Print => ("The printout would still show all of the marked content.", "Print anyway"),
+                _ => ("Saving now writes a file that still contains all of the marked content, and the marks " +
+                      "themselves are not saved.", "Save anyway"),
+            };
+            return ($"{marks} redaction mark{(marks == 1 ? " has" : "s have")} not been applied.\n\n" +
+                    $"{consequence} Use Redact Permanently to remove the content first.", accept);
         }
 
         /// <summary>The question before a tab moves to another window, which does not take marks along.</summary>
