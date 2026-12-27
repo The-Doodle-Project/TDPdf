@@ -149,6 +149,18 @@ jobs:
           while IFS= read -r f; do args+=(-L "$f"); done < <(find . -name packages.lock.json | sort)
           "$RUNNER_TEMP/osv-scanner" scan source "${args[@]}"
 
+  # Watched from here too, once a week: mutation.yml cannot report that its own schedule has stopped.
+  mutation-fresh:
+    name: Every mutation shard ran in the last 8 days
+    if: github.event_name == 'schedule'
+    runs-on: tdp-linux
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - env:
+          TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci/mutation_plan.py fresh
+
   # A summary job that always reports (a push-time summary; there is no pull_request trigger).
   security-ok:
     name: security-ok
