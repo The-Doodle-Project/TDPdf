@@ -86,6 +86,8 @@ jobs:
       # (a Forgejo token with write on this repo's Actions) must be set.
       DISPATCH_TOKEN: ${{ secrets.RELEASE_DISPATCH_TOKEN || github.token }}
       API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+      # The run on main starts under the release program's name, so who pushed the tag is judged here.
+      MAY_STORE: ${{ (github.actor == github.repository_owner || github.actor == 'tdpdf-release-dispatch-bot' || github.actor == 'akadmin') }}
     steps:
       - name: Validate the tag
         run: |
@@ -113,9 +115,12 @@ jobs:
         run: |
           set -euo pipefail
           [ -n "$DISPATCH_TOKEN" ] || { echo "::error::No token to start the release run. Set the repo secret RELEASE_DISPATCH_TOKEN."; exit 1; }
+          SKIP_STORE=true
+          [ "$MAY_STORE" = true ] && SKIP_STORE=false
+          [ "$SKIP_STORE" = false ] || echo "::warning::This account may not start a Store submission, so the release runs without it. Submit it with store.yml from an account that may."
           code="$(curl -sS -o resp.txt -w '%{http_code}' --max-time 30 -X POST \
             -H "Authorization: token $DISPATCH_TOKEN" -H 'Content-Type: application/json' \
-            -d "{\"ref\":\"main\",\"inputs\":{\"tag\":\"$TAG\"}}" \
+            -d "{\"ref\":\"main\",\"inputs\":{\"tag\":\"$TAG\",\"skip_store\":\"$SKIP_STORE\"}}" \
             "$API/actions/workflows/release.yml/dispatches")"
           if [ "${code:0:1}" != "2" ]; then
             echo "::error::Forgejo refused the dispatch (HTTP $code): $(head -c 400 resp.txt). If this is a 401/403 the job token is not allowed to dispatch: set the repo secret RELEASE_DISPATCH_TOKEN."
@@ -461,7 +466,7 @@ jobs:
       # signature; an unsigned build would be rejected at certification and is skipped.
       - name: Update Microsoft Store listing
         id: store
-        if: env.DRY_RUN != 'true' && env.HAS_STORE == 'true' && steps.sign.outputs.signed == 'true' && github.event.inputs.skip_store != 'true' && steps.forgejo.outcome == 'success' && steps.azure.outcome == 'success'
+        if: env.DRY_RUN != 'true' && env.HAS_STORE == 'true' && steps.sign.outputs.signed == 'true' && github.event.inputs.skip_store != 'true' && steps.forgejo.outcome == 'success' && steps.azure.outcome == 'success' && (github.actor == github.repository_owner || github.actor == 'tdpdf-release-dispatch-bot' || github.actor == 'akadmin')
         # The Store must never cost the fleet its update: the Store API answers 404 "No Product
         # Found" for an EXE app until its first, hand-made submission has been published
         # (Microsoft's documented prerequisite). A failure here is reported in the summary and the
@@ -480,6 +485,7 @@ jobs:
         # Calls the Store submission API directly; see the script for why not the msstore CLI.
         run: python3 .ci-main/build/store/publish-store.py "$STORE_URL"
 
+      # The Store account list is shorter than the one for the other jobs, see scripts/ci/actor_gate.py.
       - name: Note why the Store step was skipped
         if: env.DRY_RUN != 'true' && env.HAS_STORE == 'true' && steps.sign.outputs.signed != 'true'
         run: echo "::warning::Store submission skipped. This build is not signed by Azure Artifact Signing, and the Store requires a publicly-trusted signature for EXE/MSI listings."
