@@ -116,6 +116,8 @@ jobs:
           python3 -I scripts/ci/workflow_aliases.py
           python3 -I scripts/ci/actor_gate.py --self-test
           python3 -I scripts/ci/actor_gate.py
+          python3 -I scripts/ci/mutation_plan.py --self-test
+          python3 -I scripts/ci/mutation_plan.py plan >/dev/null
           python3 -I scripts/ci/cs_lex.py --self-test
           python3 -I scripts/ci/coverage_gate.py --self-test
           python3 -I scripts/ci/format_gate.py --self-test

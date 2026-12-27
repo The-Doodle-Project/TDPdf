@@ -6,6 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 
 ## [Unreleased]
 
+## [3.1.1.0] - 2026-12-27
+
 ### Changed
 
 - "Verify Signatures" is now called "Signature Details". It shows what a signature states. TDPdf does not check that a signature is genuine; a PDF reader such as Adobe Acrobat Reader does.
@@ -1596,7 +1598,8 @@ First release under the **TDPdf** identity, maintained by **The Doodle Project, 
 
 _Historical entries to be backfilled._
 
-[Unreleased]: https://github.com/The-Doodle-Project/TDPdf/compare/v3.1.0.0...HEAD
+[Unreleased]: https://github.com/The-Doodle-Project/TDPdf/compare/v3.1.1.0...HEAD
+[3.1.1.0]: https://github.com/The-Doodle-Project/TDPdf/compare/v3.1.0.0...v3.1.1.0
 [3.1.0.0]: https://github.com/The-Doodle-Project/TDPdf/compare/v3.0.1.0...v3.1.0.0
 [3.0.1.0]: https://github.com/doodlemania2/TDPdf/compare/v3.0.0.1...v3.0.1.0
 [3.0.0.1]: https://github.com/doodlemania2/TDPdf/compare/v3.0.0.0...v3.0.0.1
