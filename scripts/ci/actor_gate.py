@@ -9,8 +9,12 @@ for word, and any other test of the actor fails the build.
 
 A Store submission has a shorter list: the owner, the administrator account and
 the release program, not the shared agents account. Every step that submits must
-carry that list, and the tag-push hand-over, which runs on as the release program,
-must ask for the Store only if the person who pushed is on it.
+carry that list itself, and-ed with "first run only": Forgejo keeps the first
+starter's name on a re-run. The tag-push hand-over, which runs on as the release
+program, must ask for the Store only on the same two conditions.
+
+This reads the files as text. It catches the plausible slips, not someone who
+sets out to get round it.
 
 Usage: actor_gate.py [repo root]    or    actor_gate.py --self-test
 """
@@ -29,12 +33,16 @@ STORE_CLAUSE = "(" + " || ".join(
 # What submits to the Store, and what starts a release run under the release program's name.
 SUBMITS = "publish-store.py"
 HANDS_OVER = "release.yml/dispatches"
-HAND_OVER_LINES = ("MAY_STORE: ${{ " + STORE_CLAUSE + " }}", "SKIP_STORE=true",
+NEVER_CALLED = "store.yml/dispatches"
+# == 1 and not <= 1: an empty value would pass <=.
+FIRST_RUN = "github.run_attempt == 1"
+HAND_OVER_LINES = ("MAY_STORE: ${{ " + STORE_CLAUSE + " && " + FIRST_RUN + " }}", "SKIP_STORE=true",
                    '[ "$MAY_STORE" = true ] && SKIP_STORE=false')
 HAND_OVER_INPUT = '\\"skip_store\\":\\"$SKIP_STORE\\"'
 FOLDERS = (".forgejo", ".github")
 # The jobs on our Windows machine, and the one that writes to storage and the Store.
-GUARDS = {".forgejo/workflows/esign-smoke.yml": 1, ".forgejo/workflows/screenshots.yml": 3}
+GUARDS = {".forgejo/workflows/esign-smoke.yml": 1, ".forgejo/workflows/screenshots.yml": 3,
+          ".forgejo/workflows/store.yml": 1}
 STORE_GUARDS = {".forgejo/workflows/release.yml": 2, ".forgejo/workflows/store.yml": 1}
 # Expressions ignore case, and github['actor'] is the same as github.actor.
 ACTOR = re.compile(
@@ -64,14 +72,19 @@ def blocks(lines):
 def store_routes(name, lines):
     """Problems with the ways this file can reach the Store."""
     problems = []
+    if any(NEVER_CALLED in line for line in lines):
+        problems.append(f"{name}: starts the Store workflow itself")
     for header, step in blocks(lines):
-        condition = [l for l in header.splitlines() + step.splitlines() if l.strip().startswith("if:")]
-        if SUBMITS in step and not any(STORE_CLAUSE in l for l in condition):
-            problems.append(f"{name}: a step submits to the Store without the Store account list in its if:")
+        if SUBMITS in step:
+            condition = [l for l in step.splitlines() if l.strip().startswith(("if:", "- if:"))]
+            needed = STORE_CLAUSE + " && " + FIRST_RUN
+            if not any(needed in l and "||" not in l.replace(STORE_CLAUSE, "") for l in condition):
+                problems.append(f"{name}: a step submits to the Store without '{needed}' and-ed into its own if:")
         if HANDS_OVER in step:
             text = header + "\n" + step
-            if HAND_OVER_INPUT not in step or not all(x in text for x in HAND_OVER_LINES):
-                problems.append(f"{name}: starts a release run without limiting the Store to the Store accounts")
+            if (HAND_OVER_INPUT not in step or not all(x in text for x in HAND_OVER_LINES)
+                    or text.count("MAY_STORE:") != 1 or text.count("SKIP_STORE=") != 2):
+                problems.append(f"{name}: starts a release run without limiting the Store as agreed")
     return problems
 
 
@@ -103,18 +116,32 @@ def check(root, guards, store_guards=None):
 
 
 def store_self_test():
-    step = "jobs:\n  a:\n{job}    runs-on: x\n    steps:\n      - name: s\n{cond}        run: python3 publish-store.py\n"
-    hand = ("jobs:\n  d:\n    env:\n      {env}\n    steps:\n      - name: s\n        run: |\n"
-            "          SKIP_STORE=true\n          [ \"$MAY_STORE\" = true ] && SKIP_STORE=false\n"
-            "          curl -d \"{{{body}}}\" $API/release.yml/dispatches\n")
+    good = f"{STORE_CLAUSE} && {FIRST_RUN}"
+
+    def step(condition, job=""):
+        cond = f"        if: {condition}\n" if condition else ""
+        head = f"    if: {job}\n" if job else ""
+        return f"jobs:\n  a:\n{head}    runs-on: x\n    steps:\n      - name: s\n{cond}        run: python3 publish-store.py\n"
+
+    def hand(env=HAND_OVER_LINES[0], body=HAND_OVER_INPUT, extra=""):
+        return ("jobs:\n  d:\n    env:\n      " + env + "\n    steps:\n      - name: s\n" + extra + "        run: |\n"
+                "          SKIP_STORE=true\n          [ \"$MAY_STORE\" = true ] && SKIP_STORE=false\n"
+                "          curl -d \"{" + body + "}\" $API/release.yml/dispatches\n")
+
     cases = [
-        ("the job limits the submission", step.format(job=f"    if: {STORE_CLAUSE}\n", cond=""), True),
-        ("the step limits the submission", step.format(job="", cond=f"        if: {STORE_CLAUSE} && x\n"), True),
-        ("the shared account may submit", step.format(job=f"    if: {CLAUSE}\n", cond=""), False),
-        ("nobody is asked", step.format(job="", cond=""), False),
-        ("a hand-over that limits the Store", hand.format(env=HAND_OVER_LINES[0], body=HAND_OVER_INPUT), True),
-        ("a hand-over that says nothing", hand.format(env=HAND_OVER_LINES[0], body="x"), False),
-        ("a hand-over that lets the shared account", hand.format(env=f"MAY_STORE: ${{{{ {CLAUSE} }}}}", body=HAND_OVER_INPUT), False),
+        ("the step limits the submission", step(f"x && {good}"), True),
+        ("only the job limits it", step("", job=good), False),
+        ("the shared account may submit", step(f"{CLAUSE} && {FIRST_RUN}"), False),
+        ("a re-run may submit", step(STORE_CLAUSE), False),
+        ("first runs compared with <=", step(f"{STORE_CLAUSE} && github.run_attempt <= 1"), False),
+        ("an or around the list", step(f"{good} || inputs.force == 'true'"), False),
+        ("nobody is asked", step(""), False),
+        ("a hand-over that limits the Store", hand(), True),
+        ("a hand-over that says nothing", hand(body="x"), False),
+        ("a hand-over that lets the shared account", hand(env=f"MAY_STORE: ${{{{ {CLAUSE} }}}}"), False),
+        ("a step that overrides the answer", hand(extra="        env:\n          MAY_STORE: true\n"), False),
+        ("a third say on skipping", hand(extra="        x: SKIP_STORE=false\n"), False),
+        ("starting the Store workflow", "run: curl $API/actions/workflows/store.yml/dispatches", False),
     ]
     bad = 0
     for name, text, clean in cases:
