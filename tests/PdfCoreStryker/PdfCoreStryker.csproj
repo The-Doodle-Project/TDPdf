@@ -23,6 +23,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- 2 GB. A mutant can turn a loop that fills a list into one without end; without this it takes the whole host. -->
+    <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimit" Value="2147483648" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />

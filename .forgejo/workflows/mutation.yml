@@ -7,51 +7,109 @@ name: mutation
 # each mutant is killed. Config: stryker-config.json.
 #
 # Each shard's break (BREAK_AT below) only rises. A measured shard has its score minus 5, from run 83 on main
-# (2026-12-21). A shard at 0 has not been measured yet (the three ContextMenuModel parts and every shard from
-# PdfRedaction on); it still goes red when no mutant is killed, or when one of its files had nothing mutated
-# (scripts/ci/mutation_report.py). Stryker refuses to start when a break is above thresholds.low in the
-# config, so keep low at or above every break.
+# (2026-12-21). A shard at 0 has not been measured yet (the three ContextMenuModel parts and every PdfRedaction,
+# ProtectedSave, OutputGuard and EncryptionScan shard); it still goes red when no mutant is killed, or when one of
+# its files had nothing mutated (scripts/ci/mutation_report.py). Stryker refuses to start when a break is above
+# thresholds.low in the config, so keep low at or above every break.
 #
-# Weekly slot: Friday 01:17 UTC (quality-adoption.md: one property per slot), plus manual runs.
-# Runs on tdp-linux (doodlemanage / doodledeutsch). NEVER on m4, never on the k3s cluster.
+# Every night at 05:00 UTC three or four shards run, one after the other, so all 26 have run after 7 nights (other
+# properties use the same host). scripts/ci/mutation_plan.py holds the nights; its `fresh` job is red when a shard has
+# had no green run on main for 8 days. A night can take 20 hours of job time at worst (4 jobs at the 300 min cap).
+# A new run replaces one that is still going, so start manual runs clear of 05:00 UTC.
+# Runs on tdp-linux-batch (doodlemanage2, for long jobs), so it never holds a general tdp-linux slot. NEVER on m4, never on the k3s cluster.
 #
-# Sharded (TDP-1073) because a job is capped at 180 min and a mutant costs about 0.57 min wall (run 70,
-# 2026-12-14: 91 mutants in 52 min after about 17 min of prep), so one job fits about 250 mutants. A big file
-# is split with PART `k/n` (scripts/ci/stryker_span.py computes the parts from the file as it is, so they
-# always cover all of it; cuts are between members); small files share a shard. The harness runs with the DjVu
-# checks skipped (tests/PdfCoreStryker), which is what made mutants killable at all.
+# Sharded (TDP-1073) because the job cap is 300 min and a mutant costs about 1.2 min wall (run 136, 2026-12-26:
+# 91 mutants in 106 min after about 9 min of prep), so one job fits about 240 mutants. A big file is split with
+# PART `k/n` (scripts/ci/stryker_span.py computes the parts from the file as it is, so they always cover all of it;
+# cuts are between members); small files share a shard. If the runner drops out in the middle of a shard, the shards
+# after it stay blocked: start those again by name with the `only` input. The harness runs with the DjVu checks
+# skipped (tests/PdfCoreStryker), which is what made mutants killable at all.
 # One shard at a time (Derek, 2026-12-26): each job `needs` the one before it, and `if: always()` lets it start
 # whether that one passed or failed. Forgejo documents the order of `needs`; it does not document `max-parallel`.
+# The jobs stand in the order of the nights, so a night's shards run back to back (mutation_plan.py checks that).
+# The container lines are written out in every job: Forgejo refuses a file with an alias there ("unknown anchor"), though not for steps.
 # All jobs share the first job's steps through a YAML alias; only their env differs.
+#
+# Memory: a mutant can make a loop that fills a list endless (run 136, 2026-12-26: 25 GB, which took the host down). Every
+# shard runs in a 10 GB container, every test process has a 2 GB heap, and a mutant that crashes its process is not a kill.
 #
 # Not a push or pull_request job, so Dependabot never starts it. The report is kept as a run artifact.
 
 on:
   schedule:
-    - cron: '17 1 * * 5'
+    - cron: '0 5 * * *'
   workflow_dispatch:
+    inputs:
+      only:
+        description: 'Shards to run, separated by spaces (for example: ContextMenuModel-1 MergePlan). Empty runs those of tonight.'
+        required: false
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
   group: mutation
-  cancel-in-progress: false
+  cancel-in-progress: true   # a newer run replaces an older one; both would test the same files
 
 env:
   DOTNET_NOLOGO: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   EnableWindowsTargeting: 'true'
   STRYKER_VERSION: '5.2.0'
+  # No build server stays behind to hold memory.
+  UseSharedCompilation: 'false'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_USE_MSBUILD_SERVER: '0'
 
 jobs:
+  plan:
+    name: Choose the shards
+    runs-on: tdp-linux
+    timeout-minutes: 10
+    outputs:
+      shards: ${{ steps.pick.outputs.shards }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: pick
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          set -euo pipefail
+          python3 -I scripts/ci/mutation_plan.py --self-test
+          shards=$(python3 -I scripts/ci/mutation_plan.py plan)
+          echo "this run: ${shards:-nothing}"
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+
+  # Its own job, so that a late shard turns the run red without stopping tonight's shards.
+  fresh:
+    name: Every shard ran in the last 8 days
+    runs-on: tdp-linux
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - env:
+          TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci/mutation_plan.py fresh
+
   probe:
     name: Stryker.NET, probe
-    runs-on: tdp-linux
-    timeout-minutes: 180
+    needs: plan
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' probe ') }}
+    runs-on: tdp-linux-batch
+    # Runner 13.2.2 takes --memory from here and ignores --memory-swap, so memory-limit.sh checks what holds.
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
     env: { SHARD: probe, MUTATE: '**/Services/WindowFitMath.cs,**/Services/SplitLayout.cs', PART: '', BREAK_AT: '70' }
     steps: &shard_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Memory limit in force (fails when there is none), and the gates can go red
+        run: |
+          set -euo pipefail
+          bash scripts/ci/memory-limit.sh
+          python3 -I scripts/ci/mutation_report.py --self-test
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         env:
@@ -82,8 +140,10 @@ jobs:
           export DOTNET_ROOT
           # From the test project's folder: the repo root holds TDPdf.sln, and Stryker then runs in solution
           # context, which refuses test-projects. The harness project is found through the ProjectReference.
+          export PDFCORE_RUN_LOG_DIR="$RUNNER_TEMP/runs"   # how each test process ended (tests/PdfCoreStryker/RunLog.cs)
+          mkdir -p "$PDFCORE_RUN_LOG_DIR"
           cd tests/PdfCoreStryker
-          echo "Stryker starts at $(date -u +%H:%M:%SZ); the job timer started earlier (checkout, baseline test and build use the first ~30 min)"
+          echo "Stryker starts at $(date -u +%H:%M:%SZ); the job timer started earlier (checkout, baseline test and build)"
           IFS=',' read -r -a MUT <<< "$MUTATE"
           ARGS=()
           # A shard with PART covers part of one file. Stryker's {a..b} counts characters; the script computes it.
@@ -105,236 +165,290 @@ jobs:
             ${{ runner.temp }}/stryker/**/reports/mutation-report.json
           if-no-files-found: error
 
-      # A run with no report, one that killed nothing, or one that mutated nothing in a named file is a failure.
+      # A run with no report, or one that tested or killed nothing, is a failure, not a pass.
       - name: Check the report and print the score
         if: always()
         run: |
           set -euo pipefail
           f=$(find "$RUNNER_TEMP/stryker" -name 'mutation-report.json' 2>/dev/null | head -1 || true)
           [ -n "$f" ] || { echo "::error::Stryker produced no mutation-report.json"; exit 1; }
-          python3 -I "$GITHUB_WORKSPACE/scripts/ci/mutation_report.py" "$f" "$MUTATE"
+          python3 -I scripts/ci/mutation_report.py "$f" "$MUTATE" "$RUNNER_TEMP/runs" "$BREAK_AT"
 
-  mergeplan:
-    name: Stryker.NET, MergePlan
-    needs: probe
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
-    env: { SHARD: MergePlan, MUTATE: '**/Services/MergePlan.cs', PART: '', BREAK_AT: '78' }
-    steps: *shard_steps
-
-  spreadrows:
-    name: Stryker.NET, SpreadRows
-    needs: mergeplan
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
-    env: { SHARD: SpreadRows, MUTATE: '**/Services/SpreadRows.cs', PART: '', BREAK_AT: '78' }
-    steps: *shard_steps
-
-  markarrange:
-    name: Stryker.NET, MarkArrange
-    needs: spreadrows
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
-    env: { SHARD: MarkArrange, MUTATE: '**/Services/MarkArrange.cs', PART: '', BREAK_AT: '80' }
-    steps: *shard_steps
-
-  contextmenumodel-1:
-    name: Stryker.NET, ContextMenuModel-1
-    needs: markarrange
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
-    env: { SHARD: ContextMenuModel-1, MUTATE: 'Services/ContextMenuModel.cs', PART: '1/3', BREAK_AT: '0' }
-    steps: *shard_steps
-
-  contextmenumodel-2:
-    name: Stryker.NET, ContextMenuModel-2
-    needs: contextmenumodel-1
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
-    env: { SHARD: ContextMenuModel-2, MUTATE: 'Services/ContextMenuModel.cs', PART: '2/3', BREAK_AT: '0' }
-    steps: *shard_steps
-
-  contextmenumodel-3:
-    name: Stryker.NET, ContextMenuModel-3
-    needs: contextmenumodel-2
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
-    env: { SHARD: ContextMenuModel-3, MUTATE: 'Services/ContextMenuModel.cs', PART: '3/3', BREAK_AT: '0' }
-    steps: *shard_steps
+      - name: Peak memory of the job
+        if: always()
+        run: bash scripts/ci/memory-limit.sh peak
 
   menulayouts:
     name: Stryker.NET, MenuLayouts
-    needs: contextmenumodel-3
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
+    needs: [plan, probe]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' MenuLayouts ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
     env: { SHARD: MenuLayouts, MUTATE: '**/Services/MenuLayouts.cs', PART: '', BREAK_AT: '74' }
-    steps: *shard_steps
-
-  windowplacementmath:
-    name: Stryker.NET, WindowPlacementMath
-    needs: menulayouts
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
-    env: { SHARD: WindowPlacementMath, MUTATE: '**/Services/WindowPlacementMath.cs', PART: '', BREAK_AT: '62' }
-    steps: *shard_steps
-
-  zoomanchormath:
-    name: Stryker.NET, ZoomAnchorMath
-    needs: windowplacementmath
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
-    env: { SHARD: ZoomAnchorMath, MUTATE: '**/Services/ZoomAnchorMath.cs', PART: '', BREAK_AT: '73' }
-    steps: *shard_steps
-
-  pagerangespec:
-    name: Stryker.NET, PageRangeSpec
-    needs: zoomanchormath
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
-    env: { SHARD: PageRangeSpec, MUTATE: '**/Services/PageRangeSpec.cs', PART: '', BREAK_AT: '86' }
-    steps: *shard_steps
-
-  filepathpolicy:
-    name: Stryker.NET, FilePathPolicy
-    needs: pagerangespec
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
-    env: { SHARD: FilePathPolicy, MUTATE: '**/Services/FilePathPolicy.cs', PART: '', BREAK_AT: '46' }
-    steps: *shard_steps
-
-  flattenresolution:
-    name: Stryker.NET, FlattenResolution
-    needs: filepathpolicy
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
-    env: { SHARD: FlattenResolution, MUTATE: '**/Services/FlattenResolution.cs', PART: '', BREAK_AT: '70' }
     steps: *shard_steps
 
   pdfredaction-1:
     name: Stryker.NET, PdfRedaction-1
-    needs: flattenresolution
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
+    needs: [plan, menulayouts]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' PdfRedaction-1 ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
     env: { SHARD: PdfRedaction-1, MUTATE: 'Services/PdfRedaction.cs', PART: '1/5', BREAK_AT: '0' }
-    steps: *shard_steps
-
-  pdfredaction-2:
-    name: Stryker.NET, PdfRedaction-2
-    needs: pdfredaction-1
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
-    env: { SHARD: PdfRedaction-2, MUTATE: 'Services/PdfRedaction.cs', PART: '2/5', BREAK_AT: '0' }
-    steps: *shard_steps
-
-  pdfredaction-3:
-    name: Stryker.NET, PdfRedaction-3
-    needs: pdfredaction-2
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
-    env: { SHARD: PdfRedaction-3, MUTATE: 'Services/PdfRedaction.cs', PART: '3/5', BREAK_AT: '0' }
-    steps: *shard_steps
-
-  pdfredaction-4:
-    name: Stryker.NET, PdfRedaction-4
-    needs: pdfredaction-3
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
-    env: { SHARD: PdfRedaction-4, MUTATE: 'Services/PdfRedaction.cs', PART: '4/5', BREAK_AT: '0' }
-    steps: *shard_steps
-
-  pdfredaction-5:
-    name: Stryker.NET, PdfRedaction-5
-    needs: pdfredaction-4
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
-    env: { SHARD: PdfRedaction-5, MUTATE: 'Services/PdfRedaction.cs', PART: '5/5', BREAK_AT: '0' }
-    steps: *shard_steps
-
-  pdfredactionhidden-1:
-    name: Stryker.NET, PdfRedactionHidden-1
-    needs: pdfredaction-5
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
-    env: { SHARD: PdfRedactionHidden-1, MUTATE: 'Services/PdfRedactionHidden.cs', PART: '1/2', BREAK_AT: '0' }
-    steps: *shard_steps
-
-  pdfredactionhidden-2:
-    name: Stryker.NET, PdfRedactionHidden-2
-    needs: pdfredactionhidden-1
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
-    env: { SHARD: PdfRedactionHidden-2, MUTATE: 'Services/PdfRedactionHidden.cs', PART: '2/2', BREAK_AT: '0' }
     steps: *shard_steps
 
   pdfredactionresidue-1:
     name: Stryker.NET, PdfRedactionResidue-1
-    needs: pdfredactionhidden-2
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
+    needs: [plan, pdfredaction-1]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' PdfRedactionResidue-1 ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
     env: { SHARD: PdfRedactionResidue-1, MUTATE: 'Services/PdfRedactionResidue.cs', PART: '1/3', BREAK_AT: '0' }
+    steps: *shard_steps
+
+  mergeplan:
+    name: Stryker.NET, MergePlan
+    needs: [plan, pdfredactionresidue-1]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' MergePlan ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
+    env: { SHARD: MergePlan, MUTATE: '**/Services/MergePlan.cs', PART: '', BREAK_AT: '78' }
+    steps: *shard_steps
+
+  windowplacementmath:
+    name: Stryker.NET, WindowPlacementMath
+    needs: [plan, mergeplan]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' WindowPlacementMath ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
+    env: { SHARD: WindowPlacementMath, MUTATE: '**/Services/WindowPlacementMath.cs', PART: '', BREAK_AT: '62' }
+    steps: *shard_steps
+
+  pdfredaction-2:
+    name: Stryker.NET, PdfRedaction-2
+    needs: [plan, windowplacementmath]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' PdfRedaction-2 ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
+    env: { SHARD: PdfRedaction-2, MUTATE: 'Services/PdfRedaction.cs', PART: '2/5', BREAK_AT: '0' }
     steps: *shard_steps
 
   pdfredactionresidue-2:
     name: Stryker.NET, PdfRedactionResidue-2
-    needs: pdfredactionresidue-1
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
+    needs: [plan, pdfredaction-2]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' PdfRedactionResidue-2 ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
     env: { SHARD: PdfRedactionResidue-2, MUTATE: 'Services/PdfRedactionResidue.cs', PART: '2/3', BREAK_AT: '0' }
+    steps: *shard_steps
+
+  spreadrows:
+    name: Stryker.NET, SpreadRows
+    needs: [plan, pdfredactionresidue-2]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' SpreadRows ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
+    env: { SHARD: SpreadRows, MUTATE: '**/Services/SpreadRows.cs', PART: '', BREAK_AT: '78' }
+    steps: *shard_steps
+
+  zoomanchormath:
+    name: Stryker.NET, ZoomAnchorMath
+    needs: [plan, spreadrows]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' ZoomAnchorMath ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
+    env: { SHARD: ZoomAnchorMath, MUTATE: '**/Services/ZoomAnchorMath.cs', PART: '', BREAK_AT: '73' }
+    steps: *shard_steps
+
+  pdfredaction-3:
+    name: Stryker.NET, PdfRedaction-3
+    needs: [plan, zoomanchormath]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' PdfRedaction-3 ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
+    env: { SHARD: PdfRedaction-3, MUTATE: 'Services/PdfRedaction.cs', PART: '3/5', BREAK_AT: '0' }
     steps: *shard_steps
 
   pdfredactionresidue-3:
     name: Stryker.NET, PdfRedactionResidue-3
-    needs: pdfredactionresidue-2
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
+    needs: [plan, pdfredaction-3]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' PdfRedactionResidue-3 ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
     env: { SHARD: PdfRedactionResidue-3, MUTATE: 'Services/PdfRedactionResidue.cs', PART: '3/3', BREAK_AT: '0' }
+    steps: *shard_steps
+
+  markarrange:
+    name: Stryker.NET, MarkArrange
+    needs: [plan, pdfredactionresidue-3]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' MarkArrange ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
+    env: { SHARD: MarkArrange, MUTATE: '**/Services/MarkArrange.cs', PART: '', BREAK_AT: '80' }
+    steps: *shard_steps
+
+  pagerangespec:
+    name: Stryker.NET, PageRangeSpec
+    needs: [plan, markarrange]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' PageRangeSpec ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
+    env: { SHARD: PageRangeSpec, MUTATE: '**/Services/PageRangeSpec.cs', PART: '', BREAK_AT: '86' }
+    steps: *shard_steps
+
+  pdfredaction-4:
+    name: Stryker.NET, PdfRedaction-4
+    needs: [plan, pagerangespec]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' PdfRedaction-4 ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
+    env: { SHARD: PdfRedaction-4, MUTATE: 'Services/PdfRedaction.cs', PART: '4/5', BREAK_AT: '0' }
     steps: *shard_steps
 
   protectedsave-updatecheck:
     name: Stryker.NET, ProtectedSave-UpdateCheck
-    needs: pdfredactionresidue-3
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
+    needs: [plan, pdfredaction-4]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' ProtectedSave-UpdateCheck ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
     env: { SHARD: ProtectedSave-UpdateCheck, MUTATE: '**/Services/ProtectedSave.cs,**/Services/UpdateCheckPolicy.cs', PART: '', BREAK_AT: '0' }
+    steps: *shard_steps
+
+  contextmenumodel-1:
+    name: Stryker.NET, ContextMenuModel-1
+    needs: [plan, protectedsave-updatecheck]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' ContextMenuModel-1 ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
+    env: { SHARD: ContextMenuModel-1, MUTATE: 'Services/ContextMenuModel.cs', PART: '1/3', BREAK_AT: '0' }
+    steps: *shard_steps
+
+  filepathpolicy:
+    name: Stryker.NET, FilePathPolicy
+    needs: [plan, contextmenumodel-1]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' FilePathPolicy ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
+    env: { SHARD: FilePathPolicy, MUTATE: '**/Services/FilePathPolicy.cs', PART: '', BREAK_AT: '46' }
+    steps: *shard_steps
+
+  pdfredaction-5:
+    name: Stryker.NET, PdfRedaction-5
+    needs: [plan, filepathpolicy]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' PdfRedaction-5 ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
+    env: { SHARD: PdfRedaction-5, MUTATE: 'Services/PdfRedaction.cs', PART: '5/5', BREAK_AT: '0' }
     steps: *shard_steps
 
   outputguard-unappliedmarks:
     name: Stryker.NET, OutputGuard-UnappliedMarks
-    needs: protectedsave-updatecheck
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
+    needs: [plan, pdfredaction-5]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' OutputGuard-UnappliedMarks ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
     env: { SHARD: OutputGuard-UnappliedMarks, MUTATE: '**/Services/OutputGuard.cs,**/Services/UnappliedMarks.cs', PART: '', BREAK_AT: '0' }
+    steps: *shard_steps
+
+  contextmenumodel-2:
+    name: Stryker.NET, ContextMenuModel-2
+    needs: [plan, outputguard-unappliedmarks]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' ContextMenuModel-2 ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
+    env: { SHARD: ContextMenuModel-2, MUTATE: 'Services/ContextMenuModel.cs', PART: '2/3', BREAK_AT: '0' }
+    steps: *shard_steps
+
+  flattenresolution:
+    name: Stryker.NET, FlattenResolution
+    needs: [plan, contextmenumodel-2]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' FlattenResolution ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
+    env: { SHARD: FlattenResolution, MUTATE: '**/Services/FlattenResolution.cs', PART: '', BREAK_AT: '70' }
+    steps: *shard_steps
+
+  pdfredactionhidden-1:
+    name: Stryker.NET, PdfRedactionHidden-1
+    needs: [plan, flattenresolution]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' PdfRedactionHidden-1 ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
+    env: { SHARD: PdfRedactionHidden-1, MUTATE: 'Services/PdfRedactionHidden.cs', PART: '1/2', BREAK_AT: '0' }
+    steps: *shard_steps
+
+  contextmenumodel-3:
+    name: Stryker.NET, ContextMenuModel-3
+    needs: [plan, pdfredactionhidden-1]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' ContextMenuModel-3 ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
+    env: { SHARD: ContextMenuModel-3, MUTATE: 'Services/ContextMenuModel.cs', PART: '3/3', BREAK_AT: '0' }
+    steps: *shard_steps
+
+  pdfredactionhidden-2:
+    name: Stryker.NET, PdfRedactionHidden-2
+    needs: [plan, contextmenumodel-3]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' PdfRedactionHidden-2 ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
+    env: { SHARD: PdfRedactionHidden-2, MUTATE: 'Services/PdfRedactionHidden.cs', PART: '2/2', BREAK_AT: '0' }
     steps: *shard_steps
 
   encryptionscan-redactionpictures:
     name: Stryker.NET, EncryptionScan-RedactionPictures
-    needs: outputguard-unappliedmarks
-    if: always()
-    runs-on: tdp-linux
-    timeout-minutes: 180
+    needs: [plan, pdfredactionhidden-2]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' EncryptionScan-RedactionPictures ') }}
+    runs-on: tdp-linux-batch
+    container:
+      options: --memory=10g --memory-swap=10g
+    timeout-minutes: 300
     env: { SHARD: EncryptionScan-RedactionPictures, MUTATE: '**/Services/PdfEncryptionScan.cs,**/Services/PdfRedactionPictures.cs', PART: '', BREAK_AT: '0' }
     steps: *shard_steps
