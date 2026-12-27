@@ -33,7 +33,7 @@ NIGHTS = (
 )
 MAX_AGE = dt.timedelta(days=8)
 # The nightly schedule starts here: until START + MAX_AGE a shard that has not had its turn yet is not late.
-START = dt.datetime(2027, 1, 1, tzinfo=dt.timezone.utc)
+START = dt.datetime(2026, 12, 27, tzinfo=dt.timezone.utc)
 JOB = "Stryker.NET, "
 NOT_SHARDS = ("plan", "fresh")
 RUNNER = "tdp-linux-batch"
