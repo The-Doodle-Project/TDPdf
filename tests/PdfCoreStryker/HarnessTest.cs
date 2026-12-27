@@ -28,6 +28,9 @@ public class HarnessTest
                 "Stryker is running but " + dll + " has no MutantControl type, so the child would run the UNMUTATED build (size " + bytes.Length + ").");
         }
 
+        // One process must not be able to fill the machine (PdfCoreStryker.csproj sets the limit). The harness needs about 0.5 GB.
+        Assert.True(GC.GetGCMemoryInfo().TotalAvailableMemoryBytes <= 2L << 30, "the test process has no 2 GB heap limit");
+
         // In-process, on purpose. Stryker hands the active mutant to the test host by reflection on the
         // mutated assembly's MutantControl; a child process never sees it (run 63, 2026-12-14: the mutated
         // dll loaded in the child, yet 0 of 91 mutants were killed). The DjVu checks need a separate worker
@@ -41,11 +44,14 @@ public class HarnessTest
         {
             Directory.SetCurrentDirectory(AppContext.BaseDirectory);
             Console.SetOut(sw);
-            var entry = System.Reflection.Assembly.Load("PdfCore.Tests").EntryPoint ?? throw new InvalidOperationException("no harness entry point");
+            var harness = System.Reflection.Assembly.Load("PdfCore.Tests");
+            RunLog.Start(harness);
+            var entry = harness.EntryPoint ?? throw new InvalidOperationException("no harness entry point");
             exit = (int)(entry.Invoke(null, new object[] { Array.Empty<string>() }) ?? 1);
         }
         finally
         {
+            RunLog.Finish();
             Console.SetOut(oldOut);
             Directory.SetCurrentDirectory(oldDir);
         }

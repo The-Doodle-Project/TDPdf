@@ -20,6 +20,9 @@ name: mutation
 # whether that one passed or failed. Forgejo documents the order of `needs`; it does not document `max-parallel`.
 # All jobs share the first job's steps through a YAML alias; only their env differs.
 #
+# Memory: a mutant can make a loop that fills a list endless (run 136, 2026-12-26: 25 GB, which took the host down). Every
+# shard runs in a 10 GB container, every test process has a 2 GB heap, and a mutant that crashes its process is not a kill.
+#
 # Not a push or pull_request job, so Dependabot never starts it. The report is kept as a run artifact.
 
 on:
@@ -44,16 +47,29 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   EnableWindowsTargeting: 'true'
   STRYKER_VERSION: '5.2.0'
+  # No build server stays behind to hold memory.
+  UseSharedCompilation: 'false'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_USE_MSBUILD_SERVER: '0'
 
 jobs:
   probe:
     name: Stryker.NET, probe
     if: ${{ (!inputs.only || contains(format(' {0} ', inputs.only), ' probe ')) }}
     runs-on: tdp-linux-batch
+    # Runner 13.2.2 takes --memory from here and ignores --memory-swap, so memory-limit.sh checks what holds.
+    container: &limited
+      options: --memory=10g --memory-swap=10g
     timeout-minutes: 300
     env: { SHARD: probe, MUTATE: '**/Services/WindowFitMath.cs,**/Services/SplitLayout.cs', LINES_ONLY: '', BREAK_AT: '70' }
     steps: &shard_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Memory limit in force (fails when there is none), and the gates can go red
+        run: |
+          set -euo pipefail
+          bash scripts/ci/memory-limit.sh
+          python3 -I scripts/ci/mutation_report.py --self-test
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         env:
@@ -84,6 +100,8 @@ jobs:
           export DOTNET_ROOT
           # From the test project's folder: the repo root holds TDPdf.sln, and Stryker then runs in solution
           # context, which refuses test-projects. The harness project is found through the ProjectReference.
+          export PDFCORE_RUN_LOG_DIR="$RUNNER_TEMP/runs"   # how each test process ended (tests/PdfCoreStryker/RunLog.cs)
+          mkdir -p "$PDFCORE_RUN_LOG_DIR"
           cd tests/PdfCoreStryker
           echo "Stryker starts at $(date -u +%H:%M:%SZ); the job timer started earlier (checkout, baseline test and build use the first ~30 min)"
           IFS=',' read -r -a MUT <<< "$MUTATE"
@@ -114,32 +132,18 @@ jobs:
           set -euo pipefail
           f=$(find "$RUNNER_TEMP/stryker" -name 'mutation-report.json' 2>/dev/null | head -1 || true)
           [ -n "$f" ] || { echo "::error::Stryker produced no mutation-report.json"; exit 1; }
-          python3 -I - "$f" <<'PY'
-          import json, sys
-          r = json.load(open(sys.argv[1]))
-          c = {}
-          for f in r["files"].values():
-              for m in f["mutants"]:
-                  c[m["status"]] = c.get(m["status"], 0) + 1
-          killed = c.get("Killed", 0) + c.get("Timeout", 0)
-          valid = killed + c.get("Survived", 0) + c.get("NoCoverage", 0)
-          print("mutants:", c)
-          if valid == 0 or killed == 0:
-              print("::error::no mutant was tested or killed (killed+timeout=%d, tested=%d); the run proves nothing" % (killed, valid))
-              sys.exit(1)
-          # A timeout counts as a kill, so a run whose time limit is too short scores 100 and proves nothing
-          # (run 132: 90 of 91). Real endless loops were at most 9 percent in the runs before it.
-          if c.get("Timeout", 0) > 0.25 * valid:
-              print("::error::%d of %d mutants timed out; the time limit is too short (additional-timeout in stryker-config.json), this is not a score" % (c["Timeout"], valid))
-              sys.exit(1)
-          print("mutation score: %.2f%%" % (100.0 * killed / valid))
-          PY
+          python3 -I scripts/ci/mutation_report.py "$f" "$MUTATE" "$RUNNER_TEMP/runs" "$BREAK_AT"
+
+      - name: Peak memory of the job
+        if: always()
+        run: bash scripts/ci/memory-limit.sh peak
 
   mergeplan:
     name: Stryker.NET, MergePlan
     needs: probe
     if: ${{ always() && (!inputs.only || contains(format(' {0} ', inputs.only), ' MergePlan ')) }}
     runs-on: tdp-linux-batch
+    container: *limited
     timeout-minutes: 300
     env: { SHARD: MergePlan, MUTATE: '**/Services/MergePlan.cs', LINES_ONLY: '', BREAK_AT: '78' }
     steps: *shard_steps
@@ -149,6 +153,7 @@ jobs:
     needs: mergeplan
     if: ${{ always() && (!inputs.only || contains(format(' {0} ', inputs.only), ' SpreadRows ')) }}
     runs-on: tdp-linux-batch
+    container: *limited
     timeout-minutes: 300
     env: { SHARD: SpreadRows, MUTATE: '**/Services/SpreadRows.cs', LINES_ONLY: '', BREAK_AT: '78' }
     steps: *shard_steps
@@ -158,6 +163,7 @@ jobs:
     needs: spreadrows
     if: ${{ always() && (!inputs.only || contains(format(' {0} ', inputs.only), ' MarkArrange ')) }}
     runs-on: tdp-linux-batch
+    container: *limited
     timeout-minutes: 300
     env: { SHARD: MarkArrange, MUTATE: '**/Services/MarkArrange.cs', LINES_ONLY: '', BREAK_AT: '80' }
     steps: *shard_steps
@@ -167,6 +173,7 @@ jobs:
     needs: markarrange
     if: ${{ always() && (!inputs.only || contains(format(' {0} ', inputs.only), ' ContextMenuModel-1 ')) }}
     runs-on: tdp-linux-batch
+    container: *limited
     timeout-minutes: 300
     env: { SHARD: ContextMenuModel-1, MUTATE: 'Services/ContextMenuModel.cs', LINES_ONLY: '1-231', BREAK_AT: '0' }
     steps: *shard_steps
@@ -176,6 +183,7 @@ jobs:
     needs: contextmenumodel-1
     if: ${{ always() && (!inputs.only || contains(format(' {0} ', inputs.only), ' ContextMenuModel-2 ')) }}
     runs-on: tdp-linux-batch
+    container: *limited
     timeout-minutes: 300
     env: { SHARD: ContextMenuModel-2, MUTATE: 'Services/ContextMenuModel.cs', LINES_ONLY: '232-374', BREAK_AT: '0' }
     steps: *shard_steps
@@ -185,6 +193,7 @@ jobs:
     needs: contextmenumodel-2
     if: ${{ always() && (!inputs.only || contains(format(' {0} ', inputs.only), ' ContextMenuModel-3 ')) }}
     runs-on: tdp-linux-batch
+    container: *limited
     timeout-minutes: 300
     env: { SHARD: ContextMenuModel-3, MUTATE: 'Services/ContextMenuModel.cs', LINES_ONLY: '375-489', BREAK_AT: '0' }
     steps: *shard_steps
@@ -194,6 +203,7 @@ jobs:
     needs: contextmenumodel-3
     if: ${{ always() && (!inputs.only || contains(format(' {0} ', inputs.only), ' MenuLayouts ')) }}
     runs-on: tdp-linux-batch
+    container: *limited
     timeout-minutes: 300
     env: { SHARD: MenuLayouts, MUTATE: '**/Services/MenuLayouts.cs', LINES_ONLY: '', BREAK_AT: '74' }
     steps: *shard_steps
@@ -203,6 +213,7 @@ jobs:
     needs: menulayouts
     if: ${{ always() && (!inputs.only || contains(format(' {0} ', inputs.only), ' WindowPlacementMath ')) }}
     runs-on: tdp-linux-batch
+    container: *limited
     timeout-minutes: 300
     env: { SHARD: WindowPlacementMath, MUTATE: '**/Services/WindowPlacementMath.cs', LINES_ONLY: '', BREAK_AT: '62' }
     steps: *shard_steps
@@ -212,6 +223,7 @@ jobs:
     needs: windowplacementmath
     if: ${{ always() && (!inputs.only || contains(format(' {0} ', inputs.only), ' ZoomAnchorMath ')) }}
     runs-on: tdp-linux-batch
+    container: *limited
     timeout-minutes: 300
     env: { SHARD: ZoomAnchorMath, MUTATE: '**/Services/ZoomAnchorMath.cs', LINES_ONLY: '', BREAK_AT: '73' }
     steps: *shard_steps
@@ -221,6 +233,7 @@ jobs:
     needs: zoomanchormath
     if: ${{ always() && (!inputs.only || contains(format(' {0} ', inputs.only), ' PageRangeSpec ')) }}
     runs-on: tdp-linux-batch
+    container: *limited
     timeout-minutes: 300
     env: { SHARD: PageRangeSpec, MUTATE: '**/Services/PageRangeSpec.cs', LINES_ONLY: '', BREAK_AT: '86' }
     steps: *shard_steps
@@ -230,6 +243,7 @@ jobs:
     needs: pagerangespec
     if: ${{ always() && (!inputs.only || contains(format(' {0} ', inputs.only), ' FilePathPolicy ')) }}
     runs-on: tdp-linux-batch
+    container: *limited
     timeout-minutes: 300
     env: { SHARD: FilePathPolicy, MUTATE: '**/Services/FilePathPolicy.cs', LINES_ONLY: '', BREAK_AT: '46' }
     steps: *shard_steps
@@ -239,6 +253,7 @@ jobs:
     needs: filepathpolicy
     if: ${{ always() && (!inputs.only || contains(format(' {0} ', inputs.only), ' FlattenResolution ')) }}
     runs-on: tdp-linux-batch
+    container: *limited
     timeout-minutes: 300
     env: { SHARD: FlattenResolution, MUTATE: '**/Services/FlattenResolution.cs', LINES_ONLY: '', BREAK_AT: '70' }
     steps: *shard_steps
