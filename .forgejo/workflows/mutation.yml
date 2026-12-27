@@ -21,6 +21,7 @@ name: mutation
 # One shard at a time (Derek, 2026-12-26): each job `needs` the one before it, and `if: always()` lets it start
 # whether that one passed or failed. Forgejo documents the order of `needs`; it does not document `max-parallel`.
 # The jobs stand in the order of the nights, so a night's two shards run back to back (mutation_plan.py checks that).
+# The container lines are written out in every job: Forgejo refuses a file with an alias there ("unknown anchor"), though not for steps.
 # All jobs share the first job's steps through a YAML alias; only their env differs.
 #
 # Memory: a mutant can make a loop that fills a list endless (run 136, 2026-12-26: 25 GB, which took the host down). Every
@@ -91,7 +92,7 @@ jobs:
     if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' probe ') }}
     runs-on: tdp-linux-batch
     # Runner 13.2.2 takes --memory from here and ignores --memory-swap, so memory-limit.sh checks what holds.
-    container: &limited
+    container:
       options: --memory=10g --memory-swap=10g
     timeout-minutes: 300
     env: { SHARD: probe, MUTATE: '**/Services/WindowFitMath.cs,**/Services/SplitLayout.cs', LINES_ONLY: '', BREAK_AT: '70' }
@@ -176,7 +177,8 @@ jobs:
     needs: [plan, probe]
     if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' MenuLayouts ') }}
     runs-on: tdp-linux-batch
-    container: *limited
+    container:
+      options: --memory=10g --memory-swap=10g
     timeout-minutes: 300
     env: { SHARD: MenuLayouts, MUTATE: '**/Services/MenuLayouts.cs', LINES_ONLY: '', BREAK_AT: '74' }
     steps: *shard_steps
@@ -186,7 +188,8 @@ jobs:
     needs: [plan, menulayouts]
     if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' MergePlan ') }}
     runs-on: tdp-linux-batch
-    container: *limited
+    container:
+      options: --memory=10g --memory-swap=10g
     timeout-minutes: 300
     env: { SHARD: MergePlan, MUTATE: '**/Services/MergePlan.cs', LINES_ONLY: '', BREAK_AT: '78' }
     steps: *shard_steps
@@ -196,7 +199,8 @@ jobs:
     needs: [plan, mergeplan]
     if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' WindowPlacementMath ') }}
     runs-on: tdp-linux-batch
-    container: *limited
+    container:
+      options: --memory=10g --memory-swap=10g
     timeout-minutes: 300
     env: { SHARD: WindowPlacementMath, MUTATE: '**/Services/WindowPlacementMath.cs', LINES_ONLY: '', BREAK_AT: '62' }
     steps: *shard_steps
@@ -206,7 +210,8 @@ jobs:
     needs: [plan, windowplacementmath]
     if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' SpreadRows ') }}
     runs-on: tdp-linux-batch
-    container: *limited
+    container:
+      options: --memory=10g --memory-swap=10g
     timeout-minutes: 300
     env: { SHARD: SpreadRows, MUTATE: '**/Services/SpreadRows.cs', LINES_ONLY: '', BREAK_AT: '78' }
     steps: *shard_steps
@@ -216,7 +221,8 @@ jobs:
     needs: [plan, spreadrows]
     if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' ZoomAnchorMath ') }}
     runs-on: tdp-linux-batch
-    container: *limited
+    container:
+      options: --memory=10g --memory-swap=10g
     timeout-minutes: 300
     env: { SHARD: ZoomAnchorMath, MUTATE: '**/Services/ZoomAnchorMath.cs', LINES_ONLY: '', BREAK_AT: '73' }
     steps: *shard_steps
@@ -226,7 +232,8 @@ jobs:
     needs: [plan, zoomanchormath]
     if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' MarkArrange ') }}
     runs-on: tdp-linux-batch
-    container: *limited
+    container:
+      options: --memory=10g --memory-swap=10g
     timeout-minutes: 300
     env: { SHARD: MarkArrange, MUTATE: '**/Services/MarkArrange.cs', LINES_ONLY: '', BREAK_AT: '80' }
     steps: *shard_steps
@@ -236,7 +243,8 @@ jobs:
     needs: [plan, markarrange]
     if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' PageRangeSpec ') }}
     runs-on: tdp-linux-batch
-    container: *limited
+    container:
+      options: --memory=10g --memory-swap=10g
     timeout-minutes: 300
     env: { SHARD: PageRangeSpec, MUTATE: '**/Services/PageRangeSpec.cs', LINES_ONLY: '', BREAK_AT: '86' }
     steps: *shard_steps
@@ -246,7 +254,8 @@ jobs:
     needs: [plan, pagerangespec]
     if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' ContextMenuModel-1 ') }}
     runs-on: tdp-linux-batch
-    container: *limited
+    container:
+      options: --memory=10g --memory-swap=10g
     timeout-minutes: 300
     env: { SHARD: ContextMenuModel-1, MUTATE: 'Services/ContextMenuModel.cs', LINES_ONLY: '1-231', BREAK_AT: '0' }
     steps: *shard_steps
@@ -256,7 +265,8 @@ jobs:
     needs: [plan, contextmenumodel-1]
     if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' FilePathPolicy ') }}
     runs-on: tdp-linux-batch
-    container: *limited
+    container:
+      options: --memory=10g --memory-swap=10g
     timeout-minutes: 300
     env: { SHARD: FilePathPolicy, MUTATE: '**/Services/FilePathPolicy.cs', LINES_ONLY: '', BREAK_AT: '46' }
     steps: *shard_steps
@@ -266,7 +276,8 @@ jobs:
     needs: [plan, filepathpolicy]
     if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' ContextMenuModel-2 ') }}
     runs-on: tdp-linux-batch
-    container: *limited
+    container:
+      options: --memory=10g --memory-swap=10g
     timeout-minutes: 300
     env: { SHARD: ContextMenuModel-2, MUTATE: 'Services/ContextMenuModel.cs', LINES_ONLY: '232-374', BREAK_AT: '0' }
     steps: *shard_steps
@@ -276,7 +287,8 @@ jobs:
     needs: [plan, contextmenumodel-2]
     if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' FlattenResolution ') }}
     runs-on: tdp-linux-batch
-    container: *limited
+    container:
+      options: --memory=10g --memory-swap=10g
     timeout-minutes: 300
     env: { SHARD: FlattenResolution, MUTATE: '**/Services/FlattenResolution.cs', LINES_ONLY: '', BREAK_AT: '70' }
     steps: *shard_steps
@@ -286,7 +298,8 @@ jobs:
     needs: [plan, flattenresolution]
     if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' ContextMenuModel-3 ') }}
     runs-on: tdp-linux-batch
-    container: *limited
+    container:
+      options: --memory=10g --memory-swap=10g
     timeout-minutes: 300
     env: { SHARD: ContextMenuModel-3, MUTATE: 'Services/ContextMenuModel.cs', LINES_ONLY: '375-489', BREAK_AT: '0' }
     steps: *shard_steps

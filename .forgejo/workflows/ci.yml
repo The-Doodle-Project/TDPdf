@@ -109,6 +109,8 @@ jobs:
       - name: Gate self-tests
         run: |
           set -euo pipefail
+          python3 -I scripts/ci/workflow_aliases.py --self-test
+          python3 -I scripts/ci/workflow_aliases.py
           python3 -I scripts/ci/actor_gate.py --self-test
           python3 -I scripts/ci/actor_gate.py
           python3 -I scripts/ci/coverage_gate.py --self-test
