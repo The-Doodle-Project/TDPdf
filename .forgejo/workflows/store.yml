@@ -93,8 +93,11 @@ jobs:
           echo "::add-mask::$TOKEN"
           AZURE_STORAGE_TOKEN="$TOKEN" python3 -I build/ci/forgejo_release.py mirror --tag "$TAG" --dir dist
 
+      # A shorter account list than the job's, and first runs only: a re-run keeps the name of whoever
+      # started the run. See scripts/ci/actor_gate.py.
       - name: Repoint the Store listing and submit
-        if: github.event.inputs.skip_store != 'true'
+        id: submit
+        if: github.event.inputs.skip_store != 'true' && (github.actor == github.repository_owner || github.actor == 'tdpdf-release-dispatch-bot' || github.actor == 'akadmin') && github.run_attempt == 1
         env:
           # No client secret: publish-store.py mints its own assertion through the OIDC bridge.
           MSSTORE_TENANT_ID: ${{ vars.MSSTORE_TENANT_ID }}
@@ -105,6 +108,12 @@ jobs:
           STORE_URL: ${{ format('https://tdpdfreleases.blob.core.windows.net/releases/{0}/TDPdf-{0}-win-x64.exe', inputs.tag) }}
           DRY: ${{ github.event.inputs.dry_run == 'true' && '--dry-run' || '' }}
         run: python3 build/store/publish-store.py "$STORE_URL" $DRY
+
+      - name: Fail if this run may not submit
+        if: github.event.inputs.skip_store != 'true' && env.DRY_RUN != 'true' && steps.submit.outcome == 'skipped'
+        run: |
+          echo "::error::Nothing was submitted to the Store: this account may not submit, or this is a re-run. Start a new run of store.yml as the administrator."
+          exit 1
 
   notify-failure:
     name: Notify ntfy on failure
@@ -121,4 +130,4 @@ jobs:
         with:
           ntfy-url: ${{ secrets.NTFY_URL }}
           title: TDPdf Store update FAILED
-          message: store.yml failed for ${{ inputs.tag }}. Read the run log; run it again once the cause is fixed and the Store is free.
+          message: store.yml failed for ${{ inputs.tag }}. Read the run log; start a new run (not a re-run) once the cause is fixed and the Store is free.

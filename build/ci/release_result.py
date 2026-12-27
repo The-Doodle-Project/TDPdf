@@ -11,7 +11,7 @@ to the LOG (Forgejo drops the job summary), and fails when a channel that was me
 
 Input, all from env: TAG, RELEASE_RESULT (needs.release.result), and the step outcomes SIGNED ('true' or empty),
 FORGEJO, AZURE, FLEET, STORE, DRY_RUN. A channel that was skipped (skip_store, dry run, MSSTORE_ENABLED not true,
-unsigned) is not a failure. Standard library only.
+unsigned, and for the Store an account that may not submit or a re-run) is not a failure, and is shown as skipped. Standard library only.
 """
 import os
 import sys
@@ -73,6 +73,7 @@ def self_test():
     expect("the alert says the Store only, and what to run",
            "Store NOT updated" in title and "store.yml with tag=v1.2.3.4" in text and "only the Microsoft Store" in text)
     expect("a skipped Store stays green", not failed_channels(dict(ok, STORE="skipped")))
+    expect("a skipped Store is not shown as done", "| Store | skipped |" in table(dict(ok, STORE="skipped")))
     dry = dict(ok, DRY_RUN="true", FORGEJO="skipped", AZURE="skipped", FLEET="skipped", STORE="skipped")
     expect("a dry run stays green", not failed_channels(dry))
     expect("a failed storage copy goes red", failed_channels(dict(ok, AZURE="failure", STORE="skipped")) == ["Storage (public files) failed"])
