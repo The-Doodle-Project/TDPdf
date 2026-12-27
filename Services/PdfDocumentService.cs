@@ -255,6 +255,7 @@ namespace TDPdf.Services
                     // copy of the same text. The secondary tiles and the Continuous strip get NO
                     // overlays in TDPdf, so they deliberately keep their fields baked — see the
                     // includeFormFields docs on RenderPageWithAnnotations.
+                    // Signature fields and push buttons get no overlay, so this render still paints them.
                     var rawBytes = PageRaster.RenderBgra(pageReader, path, pageIndex, width, height,
                                        includeFormFields: false);
                     cancellationToken.ThrowIfCancellationRequested();

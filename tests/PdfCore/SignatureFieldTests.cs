@@ -69,6 +69,7 @@ internal static class SignatureFieldTests
             Widget("unsigned", "/Sig");
             Widget("name", "/Tx").Elements["/V"] = new PdfString("old");
             Widget(null, null, Parent("city", "/Tx"));
+            Widget("untyped", null).Elements["/V"] = Signature("untyped").Reference!;
 
             page.Elements["/Annots"] = annots;
             var form = new PdfDictionary(doc);
@@ -100,6 +101,7 @@ internal static class SignatureFieldTests
             Check("signature fields are recognised, merged, inherited and unsigned",
                   SignatureField.Is(w[0]) && SignatureField.Is(w[1]) && SignatureField.Is(w[2]), "");
             Check("text fields are not signature fields", !SignatureField.Is(w[3]) && !SignatureField.Is(w[4]), "");
+            Check("a signed field with no /FT anywhere is a signature field", SignatureField.Is(w[5]), "");
             foreach (var widget in w) FormFieldSiblings.SetValue(widget, new PdfString("typed"));
             var names = FormImport.BuildTargets(doc).Select(t => t.QualifiedName).OrderBy(n => n, StringComparer.Ordinal).ToList();
             Check("form import offers the text fields only", string.Join(",", names) == "city,name", string.Join(",", names));
@@ -109,9 +111,10 @@ internal static class SignatureFieldTests
         using (var doc = PdfReader.Open(dst, PdfDocumentOpenMode.Modify))
         {
             var w = Widgets(doc);
-            Check("a signed field's /V is intact after a value is offered", Value(w[0]) == "signature merged", Value(w[0]));
-            Check("an inherited signed field's /V is intact too", Value(w[1]) == "signature split" && !w[1].Elements.ContainsKey("/V"), Value(w[1]));
-            Check("an unsigned signature field gains no /V", Value(w[2]) == "none", Value(w[2]));
+            Check("a signed field's value is unchanged after a value is offered", Value(w[0]) == "signature merged", Value(w[0]));
+            Check("an inherited signed field's value is unchanged too", Value(w[1]) == "signature split" && !w[1].Elements.ContainsKey("/V"), Value(w[1]));
+            Check("an unsigned signature field still has no value", Value(w[2]) == "none", Value(w[2]));
+            Check("the value of a signed field with no /FT is unchanged", Value(w[5]) == "signature untyped", Value(w[5]));
             Check("a text field takes the value", Value(w[3]) == "typed", Value(w[3]));
             Check("a text field with an inherited type takes the value", Value(w[4]) == "typed", Value(w[4]));
         }
@@ -125,7 +128,7 @@ internal static class SignatureFieldTests
               outlines > 0 && skip > outlines && text > skip && forms.Contains("SignatureField.Is(ann)"), "");
         int guard = write.IndexOf("if (SignatureField.Is(ann)) continue;", StringComparison.Ordinal),
             first = write.IndexOf("_formTextValues.TryGetValue(", StringComparison.Ordinal);
-        Check("the save path passes over signature fields before any value or appearance is written",
+        Check("the save path passes over signature fields",
               guard > 0 && first > guard, "");
     }
 }

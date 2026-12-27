@@ -72,6 +72,7 @@ namespace TDPdf.Services
                         var elem = annots.Elements[i];
                         var widget = PdfItems.DerefDict(elem);
                         if (widget is null || widget.Elements["/Subtype"]?.ToString()?.Contains("Widget") != true) continue;
+                        if (SignatureField.Is(widget)) continue;   // not a fill-in field
 
                         string ft = "";
                         int flags = 0;

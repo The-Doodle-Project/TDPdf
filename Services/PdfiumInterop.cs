@@ -115,6 +115,15 @@ namespace TDPdf.Services
         [DllImport("pdfium.dll", EntryPoint = "FPDFAnnot_SetFlags", CallingConvention = CallingConvention.Cdecl)]
         private static extern int FPDFAnnot_SetFlagsRaw(IntPtr annot, int flags);
 
+        [DllImport("pdfium.dll", EntryPoint = "FPDFAnnot_GetFormFieldType", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int FPDFAnnot_GetFormFieldTypeRaw(IntPtr formHandle, IntPtr annot);
+
+        [DllImport("pdfium.dll", EntryPoint = "FORM_OnAfterLoadPage", CallingConvention = CallingConvention.Cdecl)]
+        private static extern void FORM_OnAfterLoadPageRaw(IntPtr page, IntPtr formHandle);
+
+        [DllImport("pdfium.dll", EntryPoint = "FORM_OnBeforeClosePage", CallingConvention = CallingConvention.Cdecl)]
+        private static extern void FORM_OnBeforeClosePageRaw(IntPtr page, IntPtr formHandle);
+
         private const int FPDFBitmapBgra = 4;   // FPDFBitmap_BGRA — the layout Docnet's GetImage returns
         private const int FpdfAnnot = 0x01;     // paint the annotation appearance streams the file carries
         private const int FpdfLcdText = 0x02;   // subpixel text antialiasing
@@ -123,6 +132,8 @@ namespace TDPdf.Services
         private const int FpdfAnnotFlagHidden = 1 << 1;  // fpdf_annot.h FPDF_ANNOT_FLAG_HIDDEN
         private const int FpdfAnnotFlagPrint = 1 << 2;   // fpdf_annot.h FPDF_ANNOT_FLAG_PRINT
         private const int FpdfAnnotFlagNoView = 1 << 5;  // fpdf_annot.h FPDF_ANNOT_FLAG_NOVIEW
+        private const int FpdfFormFieldPushButton = 1;   // fpdf_formfill.h FPDF_FORMFIELD_PUSHBUTTON
+        private const int FpdfFormFieldSignature = 7;    // fpdf_formfill.h FPDF_FORMFIELD_SIGNATURE
 
         private const uint OpaqueWhite = 0xFFFFFFFFu;
         private const uint FullyTransparent = 0x00000000u;
@@ -169,6 +180,28 @@ namespace TDPdf.Services
                 return saved;
             }
             catch { return null; /* annot API unavailable: fields stay baked, no crash */ }
+        }
+
+        /// <summary>
+        /// Of the hidden widgets, the signature fields and push buttons: they get no overlay, so the
+        /// tile that carries the overlays still paints them through FFLDraw.
+        /// </summary>
+        private static Dictionary<int, int>? WidgetsWithoutOverlay(IntPtr form, IntPtr page, Dictionary<int, int>? saved)
+        {
+            if (saved is null) return null;
+            var kept = new Dictionary<int, int>();
+            foreach (var kv in saved)
+            {
+                IntPtr annot = FPDFPage_GetAnnotRaw(page, kv.Key);
+                if (annot == IntPtr.Zero) continue;
+                try
+                {
+                    if (FPDFAnnot_GetFormFieldTypeRaw(form, annot) is FpdfFormFieldPushButton or FpdfFormFieldSignature)
+                        kept[kv.Key] = kv.Value;
+                }
+                finally { FPDFPage_CloseAnnotRaw(annot); }
+            }
+            return kept;
         }
 
         /// <summary>
@@ -223,7 +256,8 @@ namespace TDPdf.Services
         /// </param>
         /// <param name="includeFormFields">
         /// Upstream KillerPDF 1.7.2. False for the one tile that carries the live WPF form-field
-        /// overlays (the primary page): those overlays already show the field values, and their
+        /// overlays (the primary page; signature fields and push buttons get no overlay and are
+        /// still painted): those overlays already show the field values, and their
         /// backgrounds are only partly opaque, so a baked appearance underneath showed through as a
         /// second, slightly offset copy of the same text — a "drop shadow" ghost. True everywhere
         /// the pixels ARE the output (print, flatten, image export, page transforms, raster
@@ -293,8 +327,16 @@ namespace TDPdf.Services
 
                             IntPtr page = FPDF_LoadPageRaw(doc, pageIndex);
                             if (page == IntPtr.Zero) return null;
+                            bool pageInForm = false;
                             try
                             {
+                                // Registers widgets missing from /AcroForm /Fields, so that the field
+                                // type of every widget can be asked for below.
+                                if (!includeFormFields && form != IntPtr.Zero)
+                                {
+                                    FORM_OnAfterLoadPageRaw(page, form);
+                                    pageInForm = true;
+                                }
                                 // Must happen after the page loads and before either draw call: both
                                 // the FPDF_ANNOT pass and FFLDraw honour the hidden flag.
                                 //
@@ -329,17 +371,22 @@ namespace TDPdf.Services
                                     FPDF_RenderPageBitmapRaw(bitmap, page, 0, 0, width, height, 0,
                                         renderFlags);
                                     // Widget (form field) appearances live in the form-fill layer.
-                                    // Skipped entirely when the caller does not want them: the
-                                    // hidden flag set above already suppresses them, but FFLDraw is
-                                    // then pure cost with nothing left to paint.
-                                    if (includeFormFields && form != IntPtr.Zero)
+                                    // Without form fields, only the widgets that get no overlay
+                                    // are painted; the rest stay hidden.
+                                    if (form != IntPtr.Zero)
                                     {
-                                        // Restore first: FFLDraw honours the hidden flag too, so
-                                        // leaving it set would suppress the very pass that is meant
-                                        // to be the single painter of these fields.
-                                        RestoreWidgetAnnotationFlags(page, savedWidgetFlags, forPrint);
-                                        FPDF_FFLDrawRaw(form, bitmap, page, 0, 0, width, height, 0,
-                                            renderFlags);
+                                        var shown = includeFormFields
+                                            ? savedWidgetFlags
+                                            : WidgetsWithoutOverlay(form, page, savedWidgetFlags);
+                                        if (includeFormFields || shown is { Count: > 0 })
+                                        {
+                                            // Restore first: FFLDraw honours the hidden flag too, so
+                                            // leaving it set would suppress the very pass that is meant
+                                            // to be the single painter of these fields.
+                                            RestoreWidgetAnnotationFlags(page, shown, forPrint);
+                                            FPDF_FFLDrawRaw(form, bitmap, page, 0, 0, width, height, 0,
+                                                renderFlags);
+                                        }
                                     }
                                 }
                                 finally { FPDFBitmap_DestroyRaw(bitmap); }
@@ -352,6 +399,7 @@ namespace TDPdf.Services
                                 // no half-torn-down native state is ever reused.
                                 if (form != IntPtr.Zero)
                                 {
+                                    if (pageInForm) FORM_OnBeforeClosePageRaw(page, form);
                                     FPDFDOC_ExitFormFillEnvironmentRaw(form);
                                     form = IntPtr.Zero;
                                 }
