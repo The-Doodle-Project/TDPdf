@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The memory a mutation job runs under. The host has nothing to spare: the job fails unless its container is limited to
-# at most 10 GiB and swap adds nothing to that. CGROUP_ROOT and MEMINFO exist for the tests.
+# at most 10 GiB and swap adds nothing to that. CGROUP_ROOT and MEMINFO let you try it on made-up files.
 #
 #   scripts/ci/memory-limit.sh         checks the limit
 #   scripts/ci/memory-limit.sh peak    prints the most the job has used; never fails

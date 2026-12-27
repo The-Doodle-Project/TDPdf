@@ -40,7 +40,8 @@ concurrency:
 
 jobs:
   store:
-    # Only the repo owner may start this (anyone with write access can press workflow_dispatch).
+    # Only these accounts may start this (anyone with write access can press workflow_dispatch). Being on the list is
+    # not permission: a real submission needs the owner's yes each time.
     if: (github.actor == github.repository_owner || github.actor == 'tdpdf-release-dispatch-bot' || github.actor == 'akadmin' || github.actor == 'tdp-agents') && github.ref == 'refs/heads/main'
     runs-on: tdp-linux
     timeout-minutes: 30

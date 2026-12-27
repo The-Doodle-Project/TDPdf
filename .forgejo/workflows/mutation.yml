@@ -20,6 +20,7 @@ name: mutation
 # host with the DjVu checks skipped (tests/PdfCoreStryker), which is what made mutants killable at all.
 # One shard at a time (Derek, 2026-12-26): each job `needs` the one before it, and `if: always()` lets it start
 # whether that one passed or failed. Forgejo documents the order of `needs`; it does not document `max-parallel`.
+# The jobs stand in the order of the nights, so a night's two shards run back to back (mutation_plan.py checks that).
 # All jobs share the first job's steps through a YAML alias; only their env differs.
 #
 # Memory: a mutant can make a loop that fills a list endless (run 136, 2026-12-26: 25 GB, which took the host down). Every
@@ -33,7 +34,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Shards to run, separated by spaces (for example: ContextMenuModel-1 MergePlan). Empty runs the two of tonight, all runs all 13 (more than a day).'
+        description: 'Shards to run, separated by spaces (for example: ContextMenuModel-1 MergePlan). Empty runs the two of tonight.'
         required: false
         default: ''
 
@@ -135,7 +136,7 @@ jobs:
           export PDFCORE_RUN_LOG_DIR="$RUNNER_TEMP/runs"   # how each test process ended (tests/PdfCoreStryker/RunLog.cs)
           mkdir -p "$PDFCORE_RUN_LOG_DIR"
           cd tests/PdfCoreStryker
-          echo "Stryker starts at $(date -u +%H:%M:%SZ); the job timer started earlier (checkout, baseline test and build use the first ~30 min)"
+          echo "Stryker starts at $(date -u +%H:%M:%SZ); the job timer started earlier (checkout, baseline test and build)"
           IFS=',' read -r -a MUT <<< "$MUTATE"
           ARGS=()
           # A shard with `lines` covers part of one file. Stryker's {a..b} counts characters, so convert.
@@ -170,69 +171,9 @@ jobs:
         if: always()
         run: bash scripts/ci/memory-limit.sh peak
 
-  mergeplan:
-    name: Stryker.NET, MergePlan
-    needs: [plan, probe]
-    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' MergePlan ') }}
-    runs-on: tdp-linux-batch
-    container: *limited
-    timeout-minutes: 300
-    env: { SHARD: MergePlan, MUTATE: '**/Services/MergePlan.cs', LINES_ONLY: '', BREAK_AT: '78' }
-    steps: *shard_steps
-
-  spreadrows:
-    name: Stryker.NET, SpreadRows
-    needs: [plan, mergeplan]
-    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' SpreadRows ') }}
-    runs-on: tdp-linux-batch
-    container: *limited
-    timeout-minutes: 300
-    env: { SHARD: SpreadRows, MUTATE: '**/Services/SpreadRows.cs', LINES_ONLY: '', BREAK_AT: '78' }
-    steps: *shard_steps
-
-  markarrange:
-    name: Stryker.NET, MarkArrange
-    needs: [plan, spreadrows]
-    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' MarkArrange ') }}
-    runs-on: tdp-linux-batch
-    container: *limited
-    timeout-minutes: 300
-    env: { SHARD: MarkArrange, MUTATE: '**/Services/MarkArrange.cs', LINES_ONLY: '', BREAK_AT: '80' }
-    steps: *shard_steps
-
-  contextmenumodel-1:
-    name: Stryker.NET, ContextMenuModel-1
-    needs: [plan, markarrange]
-    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' ContextMenuModel-1 ') }}
-    runs-on: tdp-linux-batch
-    container: *limited
-    timeout-minutes: 300
-    env: { SHARD: ContextMenuModel-1, MUTATE: 'Services/ContextMenuModel.cs', LINES_ONLY: '1-231', BREAK_AT: '0' }
-    steps: *shard_steps
-
-  contextmenumodel-2:
-    name: Stryker.NET, ContextMenuModel-2
-    needs: [plan, contextmenumodel-1]
-    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' ContextMenuModel-2 ') }}
-    runs-on: tdp-linux-batch
-    container: *limited
-    timeout-minutes: 300
-    env: { SHARD: ContextMenuModel-2, MUTATE: 'Services/ContextMenuModel.cs', LINES_ONLY: '232-374', BREAK_AT: '0' }
-    steps: *shard_steps
-
-  contextmenumodel-3:
-    name: Stryker.NET, ContextMenuModel-3
-    needs: [plan, contextmenumodel-2]
-    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' ContextMenuModel-3 ') }}
-    runs-on: tdp-linux-batch
-    container: *limited
-    timeout-minutes: 300
-    env: { SHARD: ContextMenuModel-3, MUTATE: 'Services/ContextMenuModel.cs', LINES_ONLY: '375-489', BREAK_AT: '0' }
-    steps: *shard_steps
-
   menulayouts:
     name: Stryker.NET, MenuLayouts
-    needs: [plan, contextmenumodel-3]
+    needs: [plan, probe]
     if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' MenuLayouts ') }}
     runs-on: tdp-linux-batch
     container: *limited
@@ -240,9 +181,19 @@ jobs:
     env: { SHARD: MenuLayouts, MUTATE: '**/Services/MenuLayouts.cs', LINES_ONLY: '', BREAK_AT: '74' }
     steps: *shard_steps
 
+  mergeplan:
+    name: Stryker.NET, MergePlan
+    needs: [plan, menulayouts]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' MergePlan ') }}
+    runs-on: tdp-linux-batch
+    container: *limited
+    timeout-minutes: 300
+    env: { SHARD: MergePlan, MUTATE: '**/Services/MergePlan.cs', LINES_ONLY: '', BREAK_AT: '78' }
+    steps: *shard_steps
+
   windowplacementmath:
     name: Stryker.NET, WindowPlacementMath
-    needs: [plan, menulayouts]
+    needs: [plan, mergeplan]
     if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' WindowPlacementMath ') }}
     runs-on: tdp-linux-batch
     container: *limited
@@ -250,9 +201,19 @@ jobs:
     env: { SHARD: WindowPlacementMath, MUTATE: '**/Services/WindowPlacementMath.cs', LINES_ONLY: '', BREAK_AT: '62' }
     steps: *shard_steps
 
+  spreadrows:
+    name: Stryker.NET, SpreadRows
+    needs: [plan, windowplacementmath]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' SpreadRows ') }}
+    runs-on: tdp-linux-batch
+    container: *limited
+    timeout-minutes: 300
+    env: { SHARD: SpreadRows, MUTATE: '**/Services/SpreadRows.cs', LINES_ONLY: '', BREAK_AT: '78' }
+    steps: *shard_steps
+
   zoomanchormath:
     name: Stryker.NET, ZoomAnchorMath
-    needs: [plan, windowplacementmath]
+    needs: [plan, spreadrows]
     if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' ZoomAnchorMath ') }}
     runs-on: tdp-linux-batch
     container: *limited
@@ -260,9 +221,19 @@ jobs:
     env: { SHARD: ZoomAnchorMath, MUTATE: '**/Services/ZoomAnchorMath.cs', LINES_ONLY: '', BREAK_AT: '73' }
     steps: *shard_steps
 
+  markarrange:
+    name: Stryker.NET, MarkArrange
+    needs: [plan, zoomanchormath]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' MarkArrange ') }}
+    runs-on: tdp-linux-batch
+    container: *limited
+    timeout-minutes: 300
+    env: { SHARD: MarkArrange, MUTATE: '**/Services/MarkArrange.cs', LINES_ONLY: '', BREAK_AT: '80' }
+    steps: *shard_steps
+
   pagerangespec:
     name: Stryker.NET, PageRangeSpec
-    needs: [plan, zoomanchormath]
+    needs: [plan, markarrange]
     if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' PageRangeSpec ') }}
     runs-on: tdp-linux-batch
     container: *limited
@@ -270,9 +241,19 @@ jobs:
     env: { SHARD: PageRangeSpec, MUTATE: '**/Services/PageRangeSpec.cs', LINES_ONLY: '', BREAK_AT: '86' }
     steps: *shard_steps
 
+  contextmenumodel-1:
+    name: Stryker.NET, ContextMenuModel-1
+    needs: [plan, pagerangespec]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' ContextMenuModel-1 ') }}
+    runs-on: tdp-linux-batch
+    container: *limited
+    timeout-minutes: 300
+    env: { SHARD: ContextMenuModel-1, MUTATE: 'Services/ContextMenuModel.cs', LINES_ONLY: '1-231', BREAK_AT: '0' }
+    steps: *shard_steps
+
   filepathpolicy:
     name: Stryker.NET, FilePathPolicy
-    needs: [plan, pagerangespec]
+    needs: [plan, contextmenumodel-1]
     if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' FilePathPolicy ') }}
     runs-on: tdp-linux-batch
     container: *limited
@@ -280,12 +261,32 @@ jobs:
     env: { SHARD: FilePathPolicy, MUTATE: '**/Services/FilePathPolicy.cs', LINES_ONLY: '', BREAK_AT: '46' }
     steps: *shard_steps
 
+  contextmenumodel-2:
+    name: Stryker.NET, ContextMenuModel-2
+    needs: [plan, filepathpolicy]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' ContextMenuModel-2 ') }}
+    runs-on: tdp-linux-batch
+    container: *limited
+    timeout-minutes: 300
+    env: { SHARD: ContextMenuModel-2, MUTATE: 'Services/ContextMenuModel.cs', LINES_ONLY: '232-374', BREAK_AT: '0' }
+    steps: *shard_steps
+
   flattenresolution:
     name: Stryker.NET, FlattenResolution
-    needs: [plan, filepathpolicy]
+    needs: [plan, contextmenumodel-2]
     if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' FlattenResolution ') }}
     runs-on: tdp-linux-batch
     container: *limited
     timeout-minutes: 300
     env: { SHARD: FlattenResolution, MUTATE: '**/Services/FlattenResolution.cs', LINES_ONLY: '', BREAK_AT: '70' }
+    steps: *shard_steps
+
+  contextmenumodel-3:
+    name: Stryker.NET, ContextMenuModel-3
+    needs: [plan, flattenresolution]
+    if: ${{ always() && contains(format(' {0} ', needs.plan.outputs.shards), ' ContextMenuModel-3 ') }}
+    runs-on: tdp-linux-batch
+    container: *limited
+    timeout-minutes: 300
+    env: { SHARD: ContextMenuModel-3, MUTATE: 'Services/ContextMenuModel.cs', LINES_ONLY: '375-489', BREAK_AT: '0' }
     steps: *shard_steps
