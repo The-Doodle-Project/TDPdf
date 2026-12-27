@@ -101,11 +101,13 @@ namespace TDPdf.Services
                    protection is { WrittenLevel: PdfDocumentSecurityLevel.Encrypted40Bit });
 
         /// <summary>
-        /// The wording of the confirmation shown before an in-place save that would remove or weaken
-        /// the file's protection. States exactly what will be written.
+        /// The wording of the confirmation shown before a save that would remove or weaken the
+        /// file's protection. States exactly what will be written: over the file itself
+        /// (<see cref="SaveKind.InPlace"/>), or as a copy that leaves it alone.
         /// </summary>
-        internal static string ImpactMessage(Impact impact, string fileName, PdfProtection? p)
+        internal static string ImpactMessage(Impact impact, string fileName, PdfProtection? p, SaveKind kind = SaveKind.InPlace)
         {
+            if (kind == SaveKind.SaveAs) return CopyMessage(impact, fileName, p);
             switch (impact)
             {
                 case Impact.Removed:
@@ -133,6 +135,55 @@ namespace TDPdf.Services
                     return "";
             }
         }
+
+        private static string CopyMessage(Impact impact, string fileName, PdfProtection? p)
+        {
+            const string unchanged = " The original file is not changed.";
+            bool ownerLost = p is not null && !p.KeepsOwnerPassword && p.OwnerPassword is null;
+            switch (impact)
+            {
+                case Impact.Removed:
+                    return $"\"{fileName}\" is password protected, but TDPdf cannot write that protection " +
+                           "for this document.\n\n" +
+                           "The copy will have NO password and no restrictions: anyone will be able to open it." + unchanged;
+                case Impact.Downgraded:
+                    return $"\"{fileName}\" uses AES encryption, which TDPdf cannot write.\n\n" +
+                           "The copy keeps the password but is encrypted as 128-bit RC4, a weaker and older scheme" +
+                           (ownerLost ? ", and the original owner password will not work on it" : "") +
+                           "." + unchanged;
+                case Impact.Weak40Bit:
+                    return $"\"{fileName}\" is protected with 40-bit RC4, an old encryption that is weak by " +
+                           "today's standards and can be broken quickly.\n\n" +
+                           "The copy keeps that same weak protection." + unchanged;
+                default:
+                    return "";
+            }
+        }
+
+        /// <summary>
+        /// What Save As has to ask about before it writes: nothing when the user asked for the password
+        /// to be removed, or already accepted this change for this tab.
+        /// </summary>
+        internal static Impact BeforeSaveAs(bool wasProtected, PdfProtection? protection, bool removingPassword, bool accepted) =>
+            removingPassword || accepted ? Impact.None : Assess(wasProtected, protection);
+
+        /// <summary>Save As onto the file the document came from overwrites it, and is worded that way.</summary>
+        internal static SaveKind KindFor(string targetFile, string? originalPath) =>
+            !string.IsNullOrEmpty(originalPath) &&
+            string.Equals(System.IO.Path.GetFullPath(targetFile), System.IO.Path.GetFullPath(originalPath), StringComparison.OrdinalIgnoreCase)
+                ? SaveKind.InPlace
+                : SaveKind.SaveAs;
+
+        /// <summary>
+        /// The question before pages of a protected file are extracted, which writes files with no
+        /// password; null for an unprotected source.
+        /// </summary>
+        internal static string? BeforeExtract(bool wasProtected, string fileName, int files) =>
+            !wasProtected ? null
+                : $"\"{fileName}\" is password protected, and extracted pages are saved without that protection.\n\n" +
+                  (files == 1 ? "The new file" : $"The {files} new files") +
+                  " will have NO password and no restrictions: anyone will be able to open " +
+                  (files == 1 ? "it." : "them.") + " The original file is not changed.";
 
         /// <summary>Which save a status is for.</summary>
         internal enum SaveKind { InPlace, SaveAs }

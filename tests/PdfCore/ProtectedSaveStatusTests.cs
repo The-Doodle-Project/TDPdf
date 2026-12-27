@@ -65,7 +65,7 @@ internal static class ProtectedSaveStatusTests
                   && body.Contains("status = after.Status;") && body.Contains("if (_ctx.WasProtected && !after.Kept)")
                   && !body.Contains("password protection") && !body.Contains("KeptNote"), "");
         }
-        // Only a save over the user's own file asks first; a copy leaves the original as it was.
+        // A save over the user's own file asks first. Save As asks too: see OutputWarningsTests.
         string inPlace = HandTestFaults.Body(files, "SaveInPlaceAsync");
         int ask = inPlace.IndexOf("if (!removingPassword && !ConfirmProtectionChange(targetFile)) return;", StringComparison.Ordinal),
             write = inPlace.IndexOf("ProtectedSave.For(", StringComparison.Ordinal);

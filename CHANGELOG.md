@@ -13,6 +13,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 ### Fixed
 
 - Extracting pages, exporting images or tables, and printing now ask first when redaction marks were never applied.
+- Save As and Extract Pages now ask before they write a file that loses or weakens the password protection of the original.
 - Redacting with "Include partly covered objects" off asks to turn the page into a picture when a mark covers only part of a drawing, so the marked part is painted out. The drawing was left as it was.
 
 ## [3.1.0.0] - 2026-12-25
