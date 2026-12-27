@@ -49,10 +49,11 @@ namespace TDPdf.Services
         /// <summary>
         /// Writes a field value: /V on the terminal field, plus the same value over any stale /V
         /// sitting on a node between the widget and that field, which a reader walking up from the
-        /// widget would otherwise find first.
+        /// widget would otherwise find first. A signature field takes no value (<see cref="SignatureField"/>).
         /// </summary>
         internal static void SetValue(PdfDictionary widget, PdfItem value)
         {
+            if (SignatureField.Is(widget)) return;
             var field = TerminalField(widget);
             PdfDictionary? node = widget;
             for (int depth = 0; node is not null && depth < MaxDepth; depth++)

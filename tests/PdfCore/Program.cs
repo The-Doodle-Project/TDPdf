@@ -190,6 +190,7 @@ Flatten.Run(Check, tmp, Geometry.RenderFirstPage);
 FlattenDpi.Run(Check, tmp);
 AttachmentTests.Run(Check);
 FormImportTests.Run(Check);
+SignatureFieldTests.Run(Check, tmp);
 Forms.Run(Check, tmp);
 FormSiblings.Run(Check, tmp);
 FieldChromeTests.Run(Check, tmp);

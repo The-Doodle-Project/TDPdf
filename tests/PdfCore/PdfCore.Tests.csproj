@@ -59,6 +59,7 @@
     <Compile Include="..\..\Services\PdfAttachments.cs" />
     <Compile Include="..\..\Services\FormDataParsers.cs" />
     <Compile Include="..\..\Services\FormImport.cs" />
+    <Compile Include="..\..\Services\SignatureField.cs" />
     <Compile Include="..\..\Services\PdfNamedDestinations.cs" />
     <Compile Include="..\..\Services\PdfPageGeometry.cs" />
     <Compile Include="..\..\Services\MeasureGeometry.cs" />
