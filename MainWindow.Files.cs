@@ -1140,6 +1140,7 @@ namespace TDPdf
         {
             Telemetry.TrackEvent("File.Split");
             if (_doc is null || _currentFile is null) { TdpDialog.Show(this, "Open a PDF first."); return; }
+            if (!ConfirmOutputWithPendingRedactions(UnappliedMarks.Output.ExtractPages)) return;
             var currentFile = _currentFile;
             int pageCount = _doc.PageCount;
 
@@ -2433,6 +2434,7 @@ namespace TDPdf
         private async void ExportTablesCsv_Click(object sender, RoutedEventArgs e)
         {
             if (_doc is null || _currentFile is null) { TdpDialog.Show(this, "Open a PDF first."); return; }
+            if (!ConfirmOutputWithPendingRedactions(UnappliedMarks.Output.ExportTables)) return;
             CommitActiveTextBox();
 
             var baseName = System.IO.Path.GetFileNameWithoutExtension(_ctx.DisplayName);
@@ -2576,6 +2578,7 @@ namespace TDPdf
         {
             Telemetry.TrackEvent("File.Print");
             if (_doc is null || _currentFile is null) { TdpDialog.Show(this, "Open a PDF first."); return; }
+            if (!ConfirmOutputWithPendingRedactions(UnappliedMarks.Output.Print)) return;
             CommitActiveTextBox();
 
             // Burn any pending annotations into a temp printable copy, preview/print from
