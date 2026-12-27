@@ -57,7 +57,7 @@ jobs:
   # the tag it just published; anything else (a screenshots/** push, an empty input) takes the
   # highest published version.
   fetch:
-    if: (github.actor == github.repository_owner || github.actor == 'tdpdf-release-dispatch-bot' || github.actor == 'akadmin') && github.event.inputs.source != 'true'
+    if: (github.actor == github.repository_owner || github.actor == 'tdpdf-release-dispatch-bot' || github.actor == 'akadmin' || github.actor == 'tdp-agents') && github.event.inputs.source != 'true'
     runs-on: tdp-linux
     timeout-minutes: 10
     steps:
@@ -88,7 +88,7 @@ jobs:
 
   capture:
     needs: [fetch]
-    if: always() && (github.actor == github.repository_owner || github.actor == 'tdpdf-release-dispatch-bot' || github.actor == 'akadmin') && (needs.fetch.result == 'success' || github.event.inputs.source == 'true')
+    if: always() && (github.actor == github.repository_owner || github.actor == 'tdpdf-release-dispatch-bot' || github.actor == 'akadmin' || github.actor == 'tdp-agents') && (needs.fetch.result == 'success' || github.event.inputs.source == 'true')
     # A source build is unsigned and runs on the same desktop-session runner (the build label is a
     # session-0 service with no desktop, so it cannot draw a window).
     runs-on: ${{ github.event.inputs.runner || vars.CAPTURE_RUNNER || 'tdp-windows-capture' }}
@@ -188,7 +188,7 @@ jobs:
   # decision from K3s.
   install-clean:
     needs: [fetch]
-    if: (github.actor == github.repository_owner || github.actor == 'tdpdf-release-dispatch-bot' || github.actor == 'akadmin') && github.event.inputs.source != 'true'
+    if: (github.actor == github.repository_owner || github.actor == 'tdpdf-release-dispatch-bot' || github.actor == 'akadmin' || github.actor == 'tdp-agents') && github.event.inputs.source != 'true'
     runs-on: ${{ vars.CAPTURE_RUNNER || 'tdp-windows-capture' }}
     timeout-minutes: 15
     steps:
