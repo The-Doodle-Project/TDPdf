@@ -6,25 +6,38 @@
       when a floor in floors.json is lower than the one recorded at REF (floors only rise).
       Prints a note when the measured value beats floor + 2, so the record can be ratcheted.
 
-  changed  <cobertura.xml> <base-sha> [--head HEAD] [--line-min 85] [--branch-min 80]
-      Lines added or changed between base-sha and head, in files the harness measures, need
-      85% line and 80% branch coverage. Renames count as changes. A modified Services/Diagnostics/Models file the
-      harness does not compile in (WPF windows and the like) cannot be measured here and is listed, not failed.
-      A NEW such file FAILS unless it is listed in coverage/unmeasured-allow.txt (--allow FILE): new logic must
-      be testable by the harness or be named as an exception, with a reason, in a reviewed change.
+  changed  <cobertura.xml> <base-sha> [--head HEAD] [--line-min 85] [--branch-min 80] [--allow FILE] [--harness CSPROJ]
+      Coverage is measured only for the files the tests/PdfCore harness compiles in. Those need 85% line and 80%
+      branch coverage on the lines added or changed between base-sha and head.
+      Every other app .cs file (the WPF windows at the root, Controls/, some of Services/ and so on) has NO
+      coverage figure here. The run always prints how many code lines are on each side. For the unmeasured ones:
+        - more than 40 added or changed code lines in one file FAILS (blank lines, comment-only lines and
+          brace-only lines do not count), unless coverage/unmeasured-allow.txt gives that file a budget it
+          stays within: `path max=120  # reason`;
+        - a NEW Services/Diagnostics/Models file FAILS whatever its size unless it is listed there;
+        - an entry without max= excuses a file only while it is new;
+        - an entry with max= for a file this push does not change is noted, so that it gets removed.
 
   --self-test
       Proves each gate goes red (a gate that cannot fail is not a gate).
 
 Standard library only. Exit 0 = pass, 1 = gate failed, 2 = usage or input error.
 """
+import fnmatch
 import json
 import re
+import os
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I leaves the script's folder off the path
+import cs_lex  # noqa: E402
+
 METRICS = ("line", "branch", "method")
+BUDGET = 40  # added or changed code lines an unmeasured file may take in one push without an entry
+HARNESS = "tests/PdfCore/PdfCore.Tests.csproj"
+NEEDS_ENTRY_WHEN_NEW = ("Services/", "Diagnostics/", "Models/")
 
 
 def parse_cobertura(path):
@@ -95,18 +108,79 @@ def added_lines(diff_text):
     return out
 
 
-def check_changed(files, added, line_min=85.0, branch_min=80.0, new_files=frozenset(), allow=frozenset()):
-    """Return (errors, notes, summary)."""
-    errors, notes = [], []
-    lc = lv = bc = bv = 0
-    unmeasured = []
+def is_app(path):
+    parts = path.split("/")
+    return path.endswith(".cs") and parts[0] not in ("tests", "third_party", "build") and not {"obj", "bin"} & set(parts[:-1])
+
+
+def code_lines(text):
+    """Line numbers that hold code: not blank, not only a comment, not only braces."""
+    try:
+        masked = cs_lex.mask(text)
+    except ValueError:
+        masked = text  # cannot tell comments apart, so count them: the gate errs towards red
+    out = set()
+    for n, line in enumerate(masked.split("\n"), 1):
+        line = line.strip()
+        if line and not re.fullmatch(r"[{}][{}();,\s]*", line):
+            out.add(n)
+    return out
+
+
+def compiled_by(csproj_text, app_paths, csproj_path=HARNESS):
+    """The app files the harness project compiles in. A file of declarations only is compiled but has no
+    sequence points, so the coverage report alone would call it unmeasured."""
+    out = set()
+    for el in ET.fromstring(csproj_text).iter("Compile"):
+        inc = el.get("Include", "").replace("\\", "/")
+        if inc:
+            pat = os.path.normpath(os.path.join(os.path.dirname(csproj_path), inc)).replace(os.sep, "/")
+            out.update(p for p in app_paths if fnmatch.fnmatchcase(p, pat))
+    return out
+
+
+def scope(tree, measured):
+    """tree maps every app .cs path to its code line numbers."""
+    m = [p for p in tree if p in measured]
+    u = [p for p in tree if p not in measured]
+    ml, ul = sum(len(tree[p]) for p in m), sum(len(tree[p]) for p in u)
+    pct = 100.0 * ul / (ml + ul) if ml + ul else 0.0
+    return (f"coverage scope: {ml} app code lines in {len(m)} files are measured by the harness; "
+            f"{ul} lines in {len(u)} files ({pct:.0f}%) are NOT measured")
+
+
+def check_unmeasured(added, tree, measured, new_files=frozenset(), allow=None):
+    """The rules for app files that have no coverage figure. Returns (errors, notes)."""
+    allow = allow or {}
+    errors, notes, listed = [], [], []
     for path, nums in sorted(added.items()):
-        if not path.endswith(".cs") or path.startswith(("tests/", "third_party/", "build/")):
+        if not is_app(path) or path in measured:
             continue
+        count = len(nums & tree.get(path, set()))
+        listed.append(f"{path} ({count})")
+        budget, _ = allow.get(path, (None, ""))
+        if path in new_files and path not in allow and path.startswith(NEEDS_ENTRY_WHEN_NEW):
+            errors.append(f"new file {path} is not compiled into the PdfCore harness, so its lines have no coverage; add it to tests/PdfCore/PdfCore.Tests.csproj with tests, or list it in coverage/unmeasured-allow.txt with a reason")
+        elif budget is not None:
+            if count > max(budget, BUDGET):
+                errors.append(f"{path}: {count} added or changed code lines with no coverage, over its budget max={budget}; move logic into the harness with tests, or raise the budget with a reason in a reviewed change")
+        elif count > BUDGET and not (path in new_files and path in allow):
+            errors.append(f"{path}: {count} added or changed code lines with no coverage (limit {BUDGET}); move logic into the harness with tests, or add `{path} max={count}  # reason` to coverage/unmeasured-allow.txt")
+    if listed:
+        notes.append(f"{len(listed)} changed file(s) have no coverage figure (added or changed code lines): " + ", ".join(listed))
+    for path, (budget, _) in sorted(allow.items()):
+        if budget is not None and path not in added:
+            notes.append(f"stale budget: {path} max={budget} is in coverage/unmeasured-allow.txt but this push does not change the file; remove it")
+    return errors, notes
+
+
+def check_changed(files, added, line_min=85.0, branch_min=80.0):
+    """Coverage of the added lines in measured files. Returns (errors, summary)."""
+    errors = []
+    lc = lv = bc = bv = 0
+    for path, nums in sorted(added.items()):
         per = files.get(path)
-        if per is None:
-            if path.startswith(("Services/", "Diagnostics/", "Models/")) or "/" not in path:
-                unmeasured.append(path)
+        if not is_app(path) or per is None:
             continue
         for n in nums:
             if n in per:
@@ -115,31 +189,49 @@ def check_changed(files, added, line_min=85.0, branch_min=80.0, new_files=frozen
                 lc += 1 if hits > 0 else 0
                 bc += c
                 bv += v
-    for path in unmeasured:
-        if path in new_files and path not in allow and path.startswith(("Services/", "Diagnostics/", "Models/")):
-            errors.append(f"new file {path} is not compiled into the PdfCore harness, so its lines have no coverage; add it to tests/PdfCore/PdfCore.Tests.csproj with tests, or list it in coverage/unmeasured-allow.txt with a reason")
-    if unmeasured:
-        notes.append(f"{len(unmeasured)} changed file(s) are not compiled into the harness, so not measurable here: " + ", ".join(unmeasured[:12]) + (" ..." if len(unmeasured) > 12 else ""))
     lp = 100.0 * lc / lv if lv else 100.0
     bp = 100.0 * bc / bv if bv else 100.0
     if lp < line_min:
         errors.append(f"changed-line coverage {lp:.1f}% ({lc}/{lv}) is under {line_min}%")
     if bp < branch_min:
         errors.append(f"changed-branch coverage {bp:.1f}% ({bc}/{bv}) is under {branch_min}%")
-    return errors, notes, f"changed lines: {lc}/{lv} covered ({lp:.1f}%), branches {bc}/{bv} ({bp:.1f}%)"
+    return errors, f"changed lines in measured files: {lc}/{lv} covered ({lp:.1f}%), branches {bc}/{bv} ({bp:.1f}%)"
 
 
 def read_allow(lines):
-    out = set()
-    for ln in lines:
-        ln = ln.split("#", 1)[0].strip()
-        if ln:
-            out.add(ln)
+    """`path [max=N]  # reason` -> {path: (N or None, reason)}."""
+    out = {}
+    for row in lines:
+        entry, _, reason = row.partition("#")
+        words = entry.split()
+        if not words:
+            continue
+        budget = None
+        if len(words) == 2 and re.fullmatch(r"max=\d+", words[1]):
+            budget = int(words[1][4:])
+        elif len(words) != 1:
+            raise ValueError(f"unmeasured-allow: cannot read '{row.strip()}' (want: path [max=N]  # reason)")
+        if budget is not None and not reason.strip():
+            raise ValueError(f"unmeasured-allow: '{words[0]} max={budget}' has no reason")
+        out[words[0]] = (budget, reason.strip())
     return out
 
 
+def live_budgets(allow, rows, touched):
+    """A max= budget is for one push: it counts only while the push adds or changes its line. Returns (allow, notes)."""
+    live = {p for n, row in enumerate(rows, 1) if n in touched for p in read_allow([row])}
+    out, notes = {}, []
+    for path, (budget, reason) in allow.items():
+        if budget is not None and path not in live:
+            notes.append(f"spent budget: {path} max={budget} is from an earlier push and no longer counts; remove it")
+            continue
+        out[path] = (budget, reason)
+    return out, notes
+
+
 def git(*args):
-    return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
+    return subprocess.run(["git", "-c", "core.quotepath=off", *args], check=True, capture_output=True,
+                          encoding="utf-8", errors="replace").stdout
 
 
 def self_test():
@@ -166,24 +258,83 @@ def self_test():
     a = added_lines(diff)
     expect("diff parser reads ranges and single lines", a == {"Services/A.cs": {10, 11, 12}, "Services/B.cs": {7}})
     files = {"Services/A.cs": {10: (1, 0, 0), 11: (0, 0, 0), 12: (0, 0, 0)}}
-    e, _, _ = check_changed(files, {"Services/A.cs": {10, 11, 12}})
+    e, _ = check_changed(files, {"Services/A.cs": {10, 11, 12}})
     expect("changed-line gate goes red at 33% line coverage", len(e) == 1)
-    e, _, _ = check_changed(files, {"Services/A.cs": {10}})
+    e, _ = check_changed(files, {"Services/A.cs": {10}})
     expect("changed-line gate passes at 100%", not e)
-    files = {"Services/A.cs": {10: (1, 1, 4)}}
-    e, _, _ = check_changed(files, {"Services/A.cs": {10}})
+    e, _ = check_changed({"Services/A.cs": {10: (1, 1, 4)}}, {"Services/A.cs": {10}})
     expect("changed-branch gate goes red at 25% branch coverage", len(e) == 1)
-    e, n, _ = check_changed({}, {"Services/New.cs": {1, 2}, "tests/PdfCore/T.cs": {1}})
-    expect("a Services file the harness does not compile is reported, not failed", not e and len(n) == 1)
-    e, _, _ = check_changed({}, {"Services/New.cs": {1}}, new_files={"Services/New.cs"})
-    expect("a NEW unmeasured Services file goes red", len(e) == 1)
-    e, _, _ = check_changed({}, {"Services/New.cs": {1}}, new_files={"Services/New.cs"}, allow={"Services/New.cs"})
-    expect("a NEW unmeasured file passes when allowlisted", not e)
-    e, _, _ = check_changed({}, {"Services/Old.cs": {1}}, new_files=set())
-    expect("a MODIFIED unmeasured file stays a note", not e)
-    expect("allowlist parser skips comments and blanks", read_allow(["# c", "", "Services/A.cs  # why", "  Services/B.cs"]) == {"Services/A.cs", "Services/B.cs"})
-    e, _, s = check_changed(files, {"README.md": {1}})
+    e, s = check_changed(files, {"README.md": {1}})
     expect("a change with no measurable lines passes", not e and "0/0" in s)
+
+    code = "".join(f"var a{i} = {i};\n" for i in range(100))
+    comments = "".join(f"// line {i}\n" for i in range(50)) + "/*\n" + "text\n" * 48 + "*/\n"
+    braces = "{\n}\n});\n\n" * 25
+    every = set(range(1, 101))
+
+    def run(path, text, new=False, allow=(), measured=frozenset()):
+        return check_unmeasured({path: every}, {path: code_lines(text)}, measured,
+                                {path} if new else set(), read_allow(allow))
+
+    e, _ = run("MainWindow.Search.cs", code)
+    expect("a modified root-level file with 100 changed code lines goes red", len(e) == 1)
+    e, _ = run("Controls/SafeCanvas.cs", code)
+    expect("a Controls/ file counts too", len(e) == 1)
+    e, _ = run("MainWindow.Search.cs", comments)
+    expect("100 changed comment lines pass", not e)
+    e, _ = run("MainWindow.Search.cs", braces)
+    expect("100 changed brace and blank lines pass", not e)
+    e, _ = run("MainWindow.Search.cs", 'var s = "/*";\n' + code)
+    expect("a comment mark inside a string hides nothing", len(e) == 1)
+    e, _ = run("MainWindow.Search.cs", "/* never closed\n" + code)
+    expect("a file the lexer cannot read is counted, not passed", len(e) == 1)
+    e, _ = check_unmeasured({"App.xaml.cs": set(range(1, 41))}, {"App.xaml.cs": every}, set())
+    expect("40 changed code lines pass", not e)
+    e, _ = check_unmeasured({"App.xaml.cs": set(range(1, 42))}, {"App.xaml.cs": every}, set())
+    expect("41 changed code lines go red", len(e) == 1)
+    e, _ = run("MainWindow.Search.cs", code, allow=["MainWindow.Search.cs max=120  # search rewrite"])
+    expect("within budget passes", not e)
+    e, _ = run("MainWindow.Search.cs", code, allow=["MainWindow.Search.cs max=99  # search rewrite"])
+    expect("over budget goes red", len(e) == 1)
+    e, _ = run("MainWindow.Search.cs", code, allow=["MainWindow.Search.cs  # UI only"])
+    expect("an entry without max= gives a modified file no budget", len(e) == 1)
+    e, _ = run("MainWindow.New.cs", code, new=True, allow=["MainWindow.New.cs  # UI only"])
+    expect("an entry without max= still excuses a new file", not e)
+    e, _ = run("Services/New.cs", "x();\n", new=True)
+    expect("a NEW unmeasured Services file goes red", len(e) == 1)
+    e, _ = run("Services/New.cs", "x();\n", new=True, allow=["Services/New.cs  # WPF window"])
+    expect("a NEW unmeasured file passes when allowlisted", not e)
+    e, _ = run("Services/New.cs", code, new=True, allow=["Services/New.cs max=50  # WPF window"])
+    expect("a new file over its own budget goes red", len(e) == 1)
+    e, n = run("Services/Old.cs", "x();\n")
+    expect("a small change to an unmeasured file stays a note", not e and len(n) == 1)
+    e, n = run("Services/A.cs", code, measured={"Services/A.cs"})
+    expect("a measured file is left to the coverage gate", not e and not n)
+    e, n = check_unmeasured({}, {}, set(), allow=read_allow(["MainWindow.Search.cs max=120  # why", "Services/B.cs  # why"]))
+    expect("a max= entry for an unchanged file is noted as stale", not e and len(n) == 1 and "stale" in n[0])
+    e, _ = run("tests/PdfCore/T.cs", code)
+    expect("tests are not app code", not e)
+
+    rows = ["# c", "MainWindow.Search.cs max=120  # search rewrite", "Services/B.cs  # why"]
+    a, n = live_budgets(read_allow(rows), rows, {2})
+    expect("a budget counts in the push that writes it", a == read_allow(rows) and not n)
+    a, n = live_budgets(read_allow(rows), rows, set())
+    e, _ = check_unmeasured({"MainWindow.Search.cs": every}, {"MainWindow.Search.cs": every}, set(), allow=a)
+    expect("a budget from an earlier push goes red again", len(e) == 1 and len(n) == 1 and "Services/B.cs" in a)
+
+    a = read_allow(["# c", "", "Services/A.cs  # why", "  Services/B.cs", "C.cs max=5 # r"])
+    expect("allowlist parser reads entries, budgets and comments",
+           a == {"Services/A.cs": (None, "why"), "Services/B.cs": (None, ""), "C.cs": (5, "r")})
+    for bad in ("C.cs max=5", "C.cs max=lots  # r", "C.cs 5  # r"):
+        try:
+            read_allow([bad])
+            expect(f"allowlist parser refuses '{bad}'", False)
+        except ValueError:
+            expect(f"allowlist parser refuses '{bad}'", True)
+    proj = '<Project><ItemGroup><Compile Include="..\\..\\Services\\A.cs" /></ItemGroup></Project>'
+    expect("the harness project names what is compiled in", compiled_by(proj, ["Services/A.cs", "Services/B.cs"]) == {"Services/A.cs"})
+    expect("scope counts both sides", "3 app code lines in 1 files" in scope({"A.cs": {1, 2, 3}, "B.cs": {1}}, {"A.cs"})
+           and "1 lines in 1 files (25%) are NOT measured" in scope({"A.cs": {1, 2, 3}, "B.cs": {1}}, {"A.cs"}))
     print("self-test:", "FAILED" if fails else "ok")
     return 1 if fails else 0
 
@@ -216,24 +367,47 @@ def main(argv):
         lmin = float(opts[opts.index("--line-min") + 1]) if "--line-min" in opts else 85.0
         bmin = float(opts[opts.index("--branch-min") + 1]) if "--branch-min" in opts else 80.0
         base = argv[3]
+        allow_path = opts[opts.index("--allow") + 1] if "--allow" in opts else "coverage/unmeasured-allow.txt"
+        harness = opts[opts.index("--harness") + 1] if "--harness" in opts else HARNESS
+        try:
+            app = [p for p in git("ls-tree", "-r", "--name-only", head).splitlines() if is_app(p)]
+            tree = {p: code_lines(git("show", f"{head}:{p}").lstrip("\ufeff")) for p in app}
+            compiled = compiled_by(git("show", f"{head}:{harness}").lstrip("\ufeff"), app, harness)
+        except (subprocess.CalledProcessError, ET.ParseError) as e:
+            print(f"::error::cannot read the tree at {head}: {getattr(e, 'stderr', '') or e}")
+            return 2
+        reported = set(files) & set(app)
+        if not reported:
+            print("::error::No file in the coverage report matches a file in the tree; its paths are not what this gate expects.")
+            return 1
+        measured = reported | compiled
+        print(scope(tree, measured))
         if re.fullmatch(r"0+", base):
             print("New branch or forced push: no base to diff against, changed-line gate skipped.")
             return 0
         try:
-            diff = git("diff", "-U0", "--no-color", "--diff-filter=AMR", f"{base}", head, "--", "*.cs")
-            status = git("diff", "--name-status", "--diff-filter=AMR", f"{base}", head, "--", "*.cs")
+            diff = git("diff", "-U0", "--no-color", "--diff-filter=AMR", base, head, "--", "*.cs")
+            status = git("diff", "--name-status", "--diff-filter=AMR", base, head, "--", "*.cs")
         except subprocess.CalledProcessError as e:
             print(f"::error::cannot diff {base}..{head}: {e.stderr.strip()}")
             return 2
         new_files = {ln.split("\t", 1)[1] for ln in status.splitlines() if ln.startswith("A\t")}
-        allow_path = opts[opts.index("--allow") + 1] if "--allow" in opts else "coverage/unmeasured-allow.txt"
         try:
             with open(allow_path, encoding="utf-8") as f:
-                allow = read_allow(f.read().splitlines())
+                rows = f.read().splitlines()
+            touched = added_lines(git("diff", "-U0", "--no-color", base, head, "--", allow_path)).get(allow_path, set())
+            allow, spent = live_budgets(read_allow(rows), rows, touched)
         except FileNotFoundError:
-            allow = set()
-        errors, notes, summary = check_changed(files, added_lines(diff), lmin, bmin, new_files, allow)
+            allow, spent = {}, []
+        except ValueError as e:
+            print(f"::error::{e}")
+            return 2
+        added = added_lines(diff)
+        errors, summary = check_changed(files, added, lmin, bmin)
         print(summary)
+        more, notes = check_unmeasured(added, tree, measured, new_files, allow)
+        errors += more
+        notes += spent
     for n in notes:
         print("note: " + n)
     for e in errors:

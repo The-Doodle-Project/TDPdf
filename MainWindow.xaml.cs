@@ -5081,8 +5081,10 @@ namespace TDPdf
                 FontSize = 11,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(4, 0, 10, 0),
-                ToolTip = "An object that straddles the edge of a mark is removed whole. Off leaves it in place, " +
-                          "which can leave part of what you meant to destroy, so the redaction is then refused rather than written."
+                ToolTip = "On: text and drawings that straddle the edge of a mark are removed whole.\n" +
+                          "Off: they are kept. For a partly covered drawing, TDPdf asks to turn the page into a picture " +
+                          "with the marked areas painted out. If text would be left inside a mark, nothing is redacted.\n" +
+                          "A partly covered image is never removed whole. TDPdf asks about the picture for it either way."
             };
             partial.Checked += (_, _) => _redactRemovePartial = true;
             partial.Unchecked += (_, _) => _redactRemovePartial = false;
@@ -5212,11 +5214,9 @@ namespace TDPdf
             }
             if (unmapped.Count > 0)
             {
-                TdpDialog.Show(this,
-                    $"TDPdf could not read {TDPdf.Services.SearchCoverage.Pages(unmapped)}, so it cannot " +
-                    "apply the marks there. Nothing was redacted.",
+                TdpDialog.Show(this, TDPdf.Services.RedactionFlow.UnreadablePagesMessage(unmapped),
                     "Redact", MessageBoxButton.OK, MessageBoxImage.Warning);
-                SetStatus("Redaction refused. The document was not changed");
+                SetStatus(TDPdf.Services.RedactionFlow.RefusedStatus);
                 return;
             }
             if (rects.Count == 0) { SetStatus("Redact: nothing marked"); return; }
@@ -5276,61 +5276,27 @@ namespace TDPdf
                         RasterizePages = raster.ToList(),
                     });
 
-                var outcome = await Task.Run(Run);
-
-                // The scanned-page case, which only the engine can see: the marks fall inside an
-                // image, so there is no object to remove. Nothing was written, so asking now and
-                // running again costs one render and loses nothing. A second run can find pages the
-                // first one stopped short of, so it asks until no new page comes up.
-                while (!outcome.Ok && outcome.PagesNeedingRaster.Any(p => !raster.Contains(p)))
-                {
-                    SetFileOperationBusy(false);
-                    var pages = outcome.PagesNeedingRaster;
-                    bool agreed = ConfirmRasterize(pages,
-                        pages.Select(p => $"Page {p + 1}: the marked area is part of an image or a grouped drawing, so " +
-                                          "there is nothing smaller to delete (this is what a scanned page looks like)")
-                             .ToList());
-                    if (!agreed) { SetStatus("Redaction cancelled. The document was not changed"); return; }
-                    foreach (int p in pages) raster.Add(p);
-                    SetFileOperationBusy(true, "Redacting...");
-                    outcome = await Task.Run(Run);
-                }
+                // The cases only the engine can see: the marks fall inside an image (a scanned page),
+                // or on part of a drawing that is being kept. Nothing was written, so asking then and
+                // running again costs one render and loses nothing.
+                var outcome = await TDPdf.Services.RedactionFlow.RunAsync(
+                    () => Task.Run(Run), rects.Keys, raster, ConfirmRasterize,
+                    on => SetFileOperationBusy(on, on ? "Redacting..." : null));
+                if (outcome is null) { SetStatus(TDPdf.Services.RedactionFlow.DeclinedStatus); return; }
 
                 if (!outcome.Ok)
                 {
                     // Nothing was written and the open document is untouched, so the marks stay
                     // exactly where they were and the user can widen them and try again.
-                    string detail = outcome.Survivors.Count > 0
-                        ? "\n\nStill inside a marked area: " +
-                          string.Join(", ", outcome.Survivors.Take(8)) +
-                          (outcome.Survivors.Count > 8 ? ", …" : "") +
-                          (outcome.SurvivorsAreAnnotations
-                              ? ""
-                              : "\n\nWiden the marks, or switch on \"Include partly covered objects\".")
-                        : "";
-                    TdpDialog.Show(this,
-                        $"The redaction was not applied: {outcome.Error}{detail}\n\n" +
-                        "Your document has not been changed.",
+                    TdpDialog.Show(this, TDPdf.Services.RedactionFlow.RefusalMessage(outcome),
                         "Redact", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    SetStatus("Redaction refused. The document was not changed");
+                    SetStatus(TDPdf.Services.RedactionFlow.RefusedStatus);
                     return;
                 }
 
                 AdoptRedactedFile(result, touched);
 
-                string summary = $"Redacted {markCount} area{(markCount == 1 ? "" : "s")}: " +
-                                 $"{outcome.ObjectsRemoved} object{(outcome.ObjectsRemoved == 1 ? "" : "s")} removed";
-                if (outcome.InvisibleTextRemoved > 0)
-                    summary += $", including {outcome.InvisibleTextRemoved} invisible OCR run{(outcome.InvisibleTextRemoved == 1 ? "" : "s")}";
-                if (outcome.AnnotationsRemoved > 0)
-                    summary += $"; {outcome.AnnotationsRemoved} annotation{(outcome.AnnotationsRemoved == 1 ? "" : "s")} or form field{(outcome.AnnotationsRemoved == 1 ? "" : "s")} removed";
-                if (outcome.AttachmentsRemoved > 0)
-                    summary += $"; {outcome.AttachmentsRemoved} attached file{(outcome.AttachmentsRemoved == 1 ? "" : "s")} removed from the document";
-                if (outcome.Rasterized.Count > 0)
-                    summary += $"; page{(outcome.Rasterized.Count == 1 ? "" : "s")} " +
-                               string.Join(", ", outcome.Rasterized.Select(p => p + 1)) +
-                               $" rasterised and no longer contain{(outcome.Rasterized.Count == 1 ? "s" : "")} text";
-                SetStatus(summary + ". Save to write it to disk.");
+                SetStatus(TDPdf.Services.RedactionFlow.SuccessStatus(outcome, markCount));
             }
             catch (Exception ex)
             {
@@ -5498,16 +5464,15 @@ namespace TDPdf
         /// That is the single worst outcome this feature can produce, so it is the one thing the
         /// save path is not allowed to do silently. Returns false to abandon the save.
         /// </remarks>
-        private bool ConfirmSaveWithPendingRedactions()
-        {
-            int marks = PendingRedactionCount;
-            if (marks == 0) return true;
+        private bool ConfirmSaveWithPendingRedactions() =>
+            ConfirmOutputWithPendingRedactions(UnappliedMarks.Output.Save);
 
-            var answer = TdpDialog.ShowYesNo(this,
-                $"{marks} redaction mark{(marks == 1 ? " has" : "s have")} not been applied.\n\n" +
-                "Saving now writes a file that still contains all of the marked content, and the marks " +
-                "themselves are not saved. Use Redact Permanently to remove the content first.",
-                "Save anyway", "Cancel",
+        /// <summary>The same gate for every output that would carry the marked content: extract, export, print.</summary>
+        private bool ConfirmOutputWithPendingRedactions(UnappliedMarks.Output output)
+        {
+            if (UnappliedMarks.BeforeOutput(output, PendingRedactionCount) is not { } ask) return true;
+
+            var answer = TdpDialog.ShowYesNo(this, ask.Text, ask.Accept, "Cancel",
                 "Unapplied Redactions", MessageBoxImage.Warning, defaultToCancel: true);
             return answer == MessageBoxResult.Yes;
         }

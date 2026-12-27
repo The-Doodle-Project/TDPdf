@@ -326,8 +326,8 @@ namespace TDPdf.Services
         }
 
         /// <summary>
-        /// Which of this device's tracked requests an open file is the signed copy of, for Verify
-        /// Signatures' certificate and audit-log downloads. Documenso writes no envelope id into the
+        /// Which of this device's tracked requests an open file is the signed copy of, for Signature
+        /// Details' certificate and audit-log downloads. Documenso writes no envelope id into the
         /// PDF it seals (no /Info, no XMP — checked in seal-document.handler.ts, v2.18.0), so:
         /// </summary>
         /// <remarks>

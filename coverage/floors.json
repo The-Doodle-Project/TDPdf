@@ -1,5 +1,5 @@
 {
-  "_about": "Coverage floors for the tests/PdfCore harness (fleet quality standard, section 2). A floor is floor(measured) - 2 and only rises: scripts/ci/coverage_gate.py fails a push that lowers one. Lowering one needs Derek's explicit yes. Raise a floor by editing this file in your next real change, never in a PR of its own.",
+  "_about": "Coverage floors for the tests/PdfCore harness (fleet quality standard, section 2). They cover ONLY the files the harness compiles in (much of Services, plus Diagnostics and Models), not the whole app: the WPF windows, Controls and other UI code have no coverage figure, and coverage_gate.py prints how many code lines that is. A floor is floor(measured) - 2 and only rises: scripts/ci/coverage_gate.py fails a push that lowers one. Lowering one needs Derek's explicit yes. Raise a floor by editing this file in your next real change, never in a PR of its own.",
   "tool": "coverlet.console 10.1.1, cobertura, assembly PdfCore.Tests (Services, Diagnostics and Models compiled into the harness; tests/PdfCore excluded)",
   "measured": { "date": "2026-12-23", "host": "macOS arm64", "line": 89.18, "branch": 76.96, "method": 93.45 },
   "floors": { "line": 87, "branch": 74, "method": 91 },

@@ -59,6 +59,7 @@
     <Compile Include="..\..\Services\PdfAttachments.cs" />
     <Compile Include="..\..\Services\FormDataParsers.cs" />
     <Compile Include="..\..\Services\FormImport.cs" />
+    <Compile Include="..\..\Services\SignatureField.cs" />
     <Compile Include="..\..\Services\PdfNamedDestinations.cs" />
     <Compile Include="..\..\Services\PdfPageGeometry.cs" />
     <Compile Include="..\..\Services\MeasureGeometry.cs" />
@@ -67,6 +68,7 @@
     <Compile Include="..\..\Services\PdfPageImageEncoder.cs" />
     <Compile Include="..\..\Services\PdfPageRasterizer.cs" />
     <Compile Include="..\..\Services\PdfRedaction.cs" />
+    <Compile Include="..\..\Services\RedactionFlow.cs" />
     <Compile Include="..\..\Services\PdfRedactionResidue.cs" />
     <Compile Include="..\..\Services\PdfRedactionHidden.cs" />
     <Compile Include="..\..\Services\PdfRedactionPictures.cs" />

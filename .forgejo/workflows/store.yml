@@ -114,3 +114,20 @@ jobs:
         run: |
           echo "::error::Nothing was submitted to the Store: this account may not submit, or this is a re-run. Start a new run of store.yml as the administrator."
           exit 1
+
+  notify-failure:
+    name: Notify ntfy on failure
+    needs: [store]
+    if: failure()
+    runs-on: tdp-linux
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          sparse-checkout: .forgejo/actions
+      - uses: ./.forgejo/actions/ntfy-notify
+        with:
+          ntfy-url: ${{ secrets.NTFY_URL }}
+          title: TDPdf Store update FAILED
+          message: store.yml failed for ${{ inputs.tag }}. Read the run log; start a new run (not a re-run) once the cause is fixed and the Store is free.

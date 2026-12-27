@@ -48,9 +48,9 @@
     },
     {
       "id": "verify-signatures",
-      "name": "Verify signatures",
+      "name": "Signature details",
       "status": "ready",
-      "summary": "See who signed any PDF, when they signed, and whether anything was added afterwards.",
+      "summary": "See who a signature names, when it says it was signed, and whether anything was added to the file afterwards. TDPdf does not check that a signature is genuine.",
       "audiences": ["user"],
       "screens": ["verify-signatures"],
       "sources": [

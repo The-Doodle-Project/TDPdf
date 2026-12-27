@@ -370,7 +370,7 @@ namespace TDPdf
 
         // Signature Requests (Phase 3): MainWindow.ESignatureRequests.cs.
 
-        // Verify Signatures (Phase 5): MainWindow.ESignatureVerify.cs.
+        // Signature Details (Phase 5): MainWindow.ESignatureVerify.cs.
 
         private bool ESignRequireDocument()
         {

@@ -1140,6 +1140,7 @@ namespace TDPdf
         {
             Telemetry.TrackEvent("File.Split");
             if (_doc is null || _currentFile is null) { TdpDialog.Show(this, "Open a PDF first."); return; }
+            if (!ConfirmOutputWithPendingRedactions(UnappliedMarks.Output.ExtractPages)) return;
             var currentFile = _currentFile;
             int pageCount = _doc.PageCount;
 
@@ -1172,6 +1173,12 @@ namespace TDPdf
                     "TDPdf", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
+
+            // Pages are extracted from the decrypted working copy, so the new files carry no password.
+            if (TDPdf.Services.ProtectedSave.BeforeExtract(_ctx.WasProtected, _ctx.DisplayName, plan.Count) is { } unprotected
+                && TdpDialog.ShowYesNo(this, unprotected, "Extract Anyway", "Cancel",
+                    "Extracted Pages Are Not Protected", MessageBoxImage.Warning, defaultToCancel: true) != MessageBoxResult.Yes)
+                return;
 
             var written = new List<string>();
             try
@@ -2002,12 +2009,7 @@ namespace TDPdf
             var answer = TdpDialog.ShowYesNoCancel(this,
                 ProtectedSave.ImpactMessage(impact, System.IO.Path.GetFileName(targetFile), _ctx.Protection),
                 "Save Anyway", "Save As...", "Cancel",
-                impact switch
-                {
-                    ProtectedSave.Impact.Removed => "Password Protection Will Be Removed",
-                    ProtectedSave.Impact.Weak40Bit => "Weak Encryption Stays Weak",
-                    _ => "Encryption Will Be Weakened",
-                },
+                ProtectionTitle(impact),
                 MessageBoxImage.Warning, defaultToCancel: true);
             if (answer == MessageBoxResult.Yes)
             {
@@ -2017,6 +2019,13 @@ namespace TDPdf
             if (answer == MessageBoxResult.No) SaveAs_Click(this, new RoutedEventArgs());
             return false;
         }
+
+        private static string ProtectionTitle(ProtectedSave.Impact impact) => impact switch
+        {
+            ProtectedSave.Impact.Removed => "Password Protection Will Be Removed",
+            ProtectedSave.Impact.Weak40Bit => "Weak Encryption Stays Weak",
+            _ => "Encryption Will Be Weakened",
+        };
 
         /// <summary>
         /// Saves the active document back over the file the user opened. <paramref name="removingPassword"/>
@@ -2085,27 +2094,16 @@ namespace TDPdf
                 MarkDirty(false);
                 RecordOriginalFingerprint(_ctx, targetFile);   // our own write is the new baseline
                 _ctx.SignatureStrippedSinceSave = false;   // the file on disk is now unsigned as well
-                if (_ctx.WasProtected)
+                var after = ProtectedSave.AfterSave(ProtectedSave.SaveKind.InPlace, _ctx.WasProtected, _ctx.Protection,
+                    removingPassword, System.IO.Path.GetFileName(targetFile), status);
+                status = after.Status;
+                if (_ctx.WasProtected && !after.Kept)
                 {
-                    if (!removingPassword && _ctx.Protection is { } kept)
-                    {
-                        // The save re-applied the source's password and permissions (ProtectedSave),
-                        // so the file is still protected and so is this tab.
-                        status += ProtectedSave.KeptNote(kept);
-                    }
-                    else
-                    {
-                        // #149: the file on disk no longer carries its password — either the user
-                        // asked (Remove Password), or this document's protection could not be
-                        // reproduced (a PDFium-repaired or rasterized copy). Say so rather than
-                        // dropping it silently, and clear the flags: from here on this tab's file
-                        // is unprotected.
-                        _ctx.WasProtected = false;
-                        _ctx.Protection = null;
-                        status = removingPassword
-                            ? $"Password protection removed from {System.IO.Path.GetFileName(targetFile)}"
-                            : status + " (password protection removed)";
-                    }
+                    // #149: the file on disk no longer carries its password, because the user asked
+                    // (Remove Password) or this document's protection could not be reproduced (a
+                    // PDFium-repaired or rasterized copy). From here on this tab's file is unprotected.
+                    _ctx.WasProtected = false;
+                    _ctx.Protection = null;
                 }
                 SetStatus(status);
             }
@@ -2222,6 +2220,17 @@ namespace TDPdf
             if (!ShowPdfSaveDialog(dlg, FileDialogPurpose.SaveAs)) return;
             using var op = Telemetry.StartOperation("SaveAs");
             string targetFile = dlg.FileName;
+            // Ask before a copy loses or weakens the password, as a save in place does.
+            var impact = ProtectedSave.BeforeSaveAs(_ctx.WasProtected, _ctx.Protection, removingPassword, _ctx.ProtectionChangeAccepted);
+            if (impact != ProtectedSave.Impact.None && TdpDialog.ShowYesNo(this,
+                    ProtectedSave.ImpactMessage(impact, _ctx.DisplayName, _ctx.Protection,
+                        ProtectedSave.KindFor(targetFile, _ctx.OriginalPath)),
+                    "Save Anyway", "Cancel", ProtectionTitle(impact),
+                    MessageBoxImage.Warning, defaultToCancel: true) != MessageBoxResult.Yes)
+            {
+                SetStatus("Not saved");
+                return;
+            }
             string status = "";
 
             // Retryable unit of work (see RunSaveWithRecoveryAsync / #106): reads _doc fresh and
@@ -2284,21 +2293,18 @@ namespace TDPdf
                 _ctx.SignatureStrippedSinceSave = false;   // this tab's file is now the unsigned copy
                 SetDisplayName(System.IO.Path.GetFileName(targetFile));
                 if (IsRecentEligiblePath(targetFile)) AddRecentFile(targetFile);
-                if (_ctx.WasProtected)
+                var after = ProtectedSave.AfterSave(ProtectedSave.SaveKind.SaveAs, _ctx.WasProtected, _ctx.Protection,
+                    removingPassword, System.IO.Path.GetFileName(targetFile), status);
+                status = after.Status;
+                if (_ctx.WasProtected && !after.Kept)
                 {
-                    if (!removingPassword && _ctx.Protection is { } kept)
-                    {
-                        // The copy was written with the source's password and permissions.
-                        status += ProtectedSave.KeptNote(kept);
-                    }
-                    else
-                    {
-                        // #149: the saved copy carries no password (asked for, or unreproducible).
-                        _ctx.WasProtected = false;
-                        _ctx.Protection = null;
-                        status += " (password protection removed)";
-                    }
+                    // #149: the saved copy carries no password (asked for, or unreproducible).
+                    _ctx.WasProtected = false;
+                    _ctx.Protection = null;
                 }
+                // Accepted for the copy, which Ctrl+S now writes. Only once it exists: after a failed
+                // save the tab still points at the original.
+                if (impact != ProtectedSave.Impact.None) _ctx.ProtectionChangeAccepted = true;
                 SetStatus(status);
             }
             catch (Exception ex)
@@ -2450,6 +2456,7 @@ namespace TDPdf
         private async void ExportTablesCsv_Click(object sender, RoutedEventArgs e)
         {
             if (_doc is null || _currentFile is null) { TdpDialog.Show(this, "Open a PDF first."); return; }
+            if (!ConfirmOutputWithPendingRedactions(UnappliedMarks.Output.ExportTables)) return;
             CommitActiveTextBox();
 
             var baseName = System.IO.Path.GetFileNameWithoutExtension(_ctx.DisplayName);
@@ -2593,6 +2600,7 @@ namespace TDPdf
         {
             Telemetry.TrackEvent("File.Print");
             if (_doc is null || _currentFile is null) { TdpDialog.Show(this, "Open a PDF first."); return; }
+            if (!ConfirmOutputWithPendingRedactions(UnappliedMarks.Output.Print)) return;
             CommitActiveTextBox();
 
             // Burn any pending annotations into a temp printable copy, preview/print from

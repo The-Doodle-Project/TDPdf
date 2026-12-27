@@ -31,6 +31,7 @@ namespace TDPdf
         {
             if (_doc is null || _currentFile is null) { TdpDialog.Show(this, "Open a PDF first."); return; }
             Telemetry.TrackEvent("File.ExportImages");
+            if (!ConfirmOutputWithPendingRedactions(UnappliedMarks.Output.ExportImages)) return;
             CommitActiveTextBox();
 
             int pageCount = _doc.PageCount;

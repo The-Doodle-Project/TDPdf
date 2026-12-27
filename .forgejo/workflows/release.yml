@@ -139,6 +139,11 @@ jobs:
     outputs:
       signed: ${{ steps.sign.outputs.signed }}
       published: ${{ steps.forgejo.outcome }}
+      # For the `result` job, which turns a failed Store update red. `outcome`, not `conclusion`: a step with
+      # continue-on-error concludes "success" whatever happened.
+      azure: ${{ steps.azure.outcome }}
+      fleet: ${{ steps.fleet.outcome }}
+      store: ${{ steps.store.outcome }}
     # The `secrets` context is NOT available in step-level `if:`, so presence is resolved once
     # here into plain env flags (job-level `env` may read secrets and vars) and steps gate on those.
     env:
@@ -185,7 +190,9 @@ jobs:
 
       # Fail on a broken release script before the long build, not after it.
       - name: Self-test the release script
-        run: python3 -I .ci-main/build/ci/forgejo_release.py --self-test
+        run: |
+          python3 -I .ci-main/build/ci/forgejo_release.py --self-test
+          python3 -I .ci-main/build/ci/release_result.py --self-test
 
       - name: Require the tagged commit to be on main
         run: |
@@ -469,8 +476,9 @@ jobs:
         if: env.DRY_RUN != 'true' && env.HAS_STORE == 'true' && steps.sign.outputs.signed == 'true' && github.event.inputs.skip_store != 'true' && steps.forgejo.outcome == 'success' && steps.azure.outcome == 'success' && (github.actor == github.repository_owner || github.actor == 'tdpdf-release-dispatch-bot' || github.actor == 'akadmin') && github.run_attempt == 1
         # The Store must never cost the fleet its update: the Store API answers 404 "No Product
         # Found" for an EXE app until its first, hand-made submission has been published
-        # (Microsoft's documented prerequisite). A failure here is reported in the summary and the
-        # run goes on to the fleet dispatch.
+        # (Microsoft's documented prerequisite). A failure here does not stop this job (Intune, the
+        # public release and the screenshots go on); the `result` job then turns the run red and
+        # notify-failure says what to run.
         continue-on-error: true
         env:
           # No client secret: publish-store.py mints its own assertion through the OIDC bridge
@@ -551,17 +559,60 @@ jobs:
           fi
           echo "Dispatched screenshots.yml for $TAG."
 
+  # The verdict, per channel. The release job stays green when only the Store failed, so that nothing else is
+  # held back; this job is what makes such a run red. It also runs after a failed release job, for the table,
+  # but not after a cancelled one: stopping a run on purpose is not a failure to page about.
+  result:
+    name: Every channel that was meant to run
+    needs: [release]
+    if: always() && needs.release.result != 'skipped' && needs.release.result != 'cancelled'
+    runs-on: tdp-linux
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          sparse-checkout: build/ci
+      - name: Stage table and verdict
+        env:
+          TAG: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          RELEASE_RESULT: ${{ needs.release.result }}
+          SIGNED: ${{ needs.release.outputs.signed }}
+          FORGEJO: ${{ needs.release.outputs.published }}
+          AZURE: ${{ needs.release.outputs.azure }}
+          FLEET: ${{ needs.release.outputs.fleet }}
+          STORE: ${{ needs.release.outputs.store }}
+        run: python3 -I build/ci/release_result.py check
+
   notify-failure:
     name: Notify ntfy on failure
     runs-on: tdp-linux
     timeout-minutes: 5
-    needs: [dispatch, release, screenshots]
+    needs: [dispatch, release, screenshots, result]
     if: failure()
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: .forgejo/actions
+          ref: main
+          sparse-checkout: |
+            .forgejo/actions
+            build/ci
+      # Words the alert when only the Store failed. If this step fails, the plain alert still goes out.
+      - name: Word the alert
+        id: words
+        continue-on-error: true
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+          RELEASE_RESULT: ${{ needs.release.result }}
+          SIGNED: ${{ needs.release.outputs.signed }}
+          FORGEJO: ${{ needs.release.outputs.published }}
+          AZURE: ${{ needs.release.outputs.azure }}
+          FLEET: ${{ needs.release.outputs.fleet }}
+          STORE: ${{ needs.release.outputs.store }}
+        run: python3 -I build/ci/release_result.py message >> "$GITHUB_OUTPUT"
       - uses: ./.forgejo/actions/ntfy-notify
         with:
           ntfy-url: ${{ secrets.NTFY_URL }}
-          title: TDPdf release FAILED
+          title: ${{ steps.words.outputs.title || 'TDPdf release FAILED' }}
+          message: ${{ steps.words.outputs.message }}

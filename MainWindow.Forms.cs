@@ -24,7 +24,8 @@ namespace TDPdf
         // (_formTextValues/_formCheckValues/_formRadioValues) so they survive tab
         // switches, and the overlay controls reuse the same PDF-point → canvas
         // coordinate conversion as the link overlays (GetPageLinks/RenderPageLinks).
-        // Supported field types: text (/Tx), checkbox & radio (/Btn), dropdown (/Ch).
+        // Supported field types: text (/Tx), checkbox & radio (/Btn), dropdown (/Ch). Signature
+        // fields (/Sig) are not fill-in fields.
         // On save the values are baked into the PDF field dictionaries with
         // regenerated /AP /N appearance streams (and /NeedAppearances as a fallback)
         // so other viewers display them. All parsing is wrapped in try/catch so a
@@ -75,7 +76,8 @@ namespace TDPdf
             string GroupId = "",
             // The radio group this button belongs to (FormFieldSiblings.RadioKey): the whole name, since
             // two groups under different parents can share the last part of it.
-            string RadioKey = "");
+            string RadioKey = "",
+            bool IsSignature = false);   // signature field: the Form tool outlines it, no fill-in control
 
         /// <summary>
         /// Scans the current page's /Annots for Widget subtypes and overlays interactive
@@ -143,6 +145,11 @@ namespace TDPdf
                 // This must come FIRST: a pushbutton is neither checkbox nor radio nor /Ch, so it
                 // otherwise satisfied the text-field test below and became an editable box.
                 if (f.IsPushButton) continue;
+
+                // -- Signature field -----------------------------------------------
+                // Not a fill-in field either: the page render paints it, as it does a push button.
+                // The Form tool's outlines above still include it.
+                if (f.IsSignature) continue;
 
                 // -- Text field ----------------------------------------------------
                 if (!f.IsCheckBox && !f.IsRadio && f.FieldType != "/Ch")
@@ -714,7 +721,8 @@ namespace TDPdf
                     result.Add(new FormFieldInfo(objNum, ft, isCheckBox, isRadio, isMultiLine,
                         name, curVal, onValue, isReadOnly, cx, cy, cw, ch, options,
                         isComb, maxLen, isPushBtn, optionExports, isNumeric, fieldKey, widgetState,
-                        FormFieldSiblings.GroupIdOf(ann), FormFieldSiblings.RadioKey(ann, fieldKey)));
+                        FormFieldSiblings.GroupIdOf(ann), FormFieldSiblings.RadioKey(ann, fieldKey),
+                        SignatureField.Is(ann)));
                 }
             }
             catch (Exception ex) { FaultSink.Report("Forms.GetPageFormFields", ex); }
@@ -755,6 +763,9 @@ namespace TDPdf
                         {
                         int objNum = PdfItems.ObjectNumber(elem);
                         if (objNum < 0) objNum = -(p * 10000 + i);
+
+                            // No value and no new appearance for a signature field.
+                            if (SignatureField.Is(ann)) continue;
 
                         // Walk parent chain to find the canonical field dict (owns /FT).
                         PdfDictionary? fieldDict = ann;

@@ -156,7 +156,7 @@ download from it in TDPdf (a signed copy, a certificate of completion, an audit 
 where you choose.
 
 **Nothing is sent unless you use it.** TDPdf contacts the signing service only when you choose Send
-for Signature, Sign This Document, Signature Requests, Verify Signatures, Connect, or Test
+for Signature, Sign This Document, Signature Requests, Signature Details, Connect, or Test
 connection, and while a signing page you opened is showing in TDPdf. It does not contact it at
 startup or in the background, and it does not send a document you haven't chosen to send.
 

@@ -6,6 +6,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 
 ## [Unreleased]
 
+## [3.1.1.0] - 2026-12-27
+
+### Changed
+
+- "Verify Signatures" is now called "Signature Details". It shows what a signature states. TDPdf does not check that a signature is genuine; a PDF reader such as Adobe Acrobat Reader does.
+
+### Fixed
+
+- Extracting pages, exporting images or tables, and printing now ask first when redaction marks were never applied.
+- Save As and Extract Pages now ask before they write a file that loses or weakens the password protection of the original.
+- Redacting with "Include partly covered objects" off asks to turn the page into a picture when a mark covers only part of a drawing, so the marked part is painted out. The drawing was left as it was.
+
 ## [3.1.0.0] - 2026-12-25
 
 Chosen from what upstream KillerPDF changed in 1.9.8 to 2.0.1, built on TDPdf's own code.
@@ -1588,7 +1600,8 @@ First release under the **TDPdf** identity, maintained by **The Doodle Project, 
 
 _Historical entries to be backfilled._
 
-[Unreleased]: https://github.com/The-Doodle-Project/TDPdf/compare/v3.1.0.0...HEAD
+[Unreleased]: https://github.com/The-Doodle-Project/TDPdf/compare/v3.1.1.0...HEAD
+[3.1.1.0]: https://github.com/The-Doodle-Project/TDPdf/compare/v3.1.0.0...v3.1.1.0
 [3.1.0.0]: https://github.com/The-Doodle-Project/TDPdf/compare/v3.0.1.0...v3.1.0.0
 [3.0.1.0]: https://github.com/doodlemania2/TDPdf/compare/v3.0.0.1...v3.0.1.0
 [3.0.0.1]: https://github.com/doodlemania2/TDPdf/compare/v3.0.0.0...v3.0.0.1

@@ -11,7 +11,10 @@ name: ci
 #   test    the tests/PdfCore harness prints ALL PASS and ran at least MIN_CHECKS checks (a run that matched
 #           nothing is a failure, not a pass); line/branch/method coverage is measured with coverlet and held
 #           to coverage/floors.json (floor = floor(measured) - 2, floors only rise); lines added by the push
-#           need 85% line / 80% branch coverage; the gate scripts prove themselves red first.
+#           need 85% line / 80% branch coverage; the gate scripts prove themselves red first. Coverage means
+#           the files the harness compiles in, NOT the whole app: the WPF windows and other UI code are not
+#           measured, and there a push may add or change at most 40 code lines per file without a budget in
+#           coverage/unmeasured-allow.txt.
 #   format  `dotnet format whitespace` findings may not rise above coverage/format-baseline.json (the tree is
 #           not format-clean today; this ratchets instead of reformatting 100 files).
 #   ci-ok   one summary job that always reports; a skipped or failed job above makes it red. (This workflow has
@@ -113,8 +116,14 @@ jobs:
           python3 -I scripts/ci/workflow_aliases.py
           python3 -I scripts/ci/actor_gate.py --self-test
           python3 -I scripts/ci/actor_gate.py
+          python3 -I scripts/ci/mutation_plan.py --self-test
+          python3 -I scripts/ci/mutation_plan.py plan >/dev/null
+          python3 -I scripts/ci/cs_lex.py --self-test
           python3 -I scripts/ci/coverage_gate.py --self-test
           python3 -I scripts/ci/format_gate.py --self-test
+          python3 -I build/ci/release_result.py --self-test
+          python3 -I scripts/ci/stryker_span.py --self-test
+          python3 -I scripts/ci/mutation_report.py --self-test
 
       - name: Build the harness
         run: dotnet build tests/PdfCore/PdfCore.Tests.csproj -c Release --no-incremental
@@ -149,8 +158,9 @@ jobs:
         run: python3 -I scripts/ci/coverage_gate.py floors "$RUNNER_TEMP/coverage.cobertura.xml" coverage/floors.json --base-ref "$BASE"
 
       # Lines this push added or changed in files the harness measures: 85% line, 80% branch, whatever the totals
-      # are. Files the harness does not compile in (the WPF windows) cannot be measured here: modified ones are
-      # listed, NEW ones fail unless named in coverage/unmeasured-allow.txt.
+      # are. Files the harness does not compile in (the WPF windows) have no coverage figure: the step prints how
+      # much code that is, and fails when one of them takes more than 40 added or changed code lines without a
+      # budget in coverage/unmeasured-allow.txt, or when a new Services/Diagnostics/Models file is not listed.
       - name: Changed-line coverage (85 line / 80 branch)
         run: python3 -I scripts/ci/coverage_gate.py changed "$RUNNER_TEMP/coverage.cobertura.xml" "$BASE" --head "$GITHUB_SHA"
 

@@ -1,4 +1,4 @@
-// MainWindow — Electronic Signature: Verify Signatures and Document Info's "Digital signatures".
+// MainWindow — Electronic Signature: Signature Details and Document Info's "Digital signatures".
 // Design: docs/design/esignature-documenso.md §6 Phase 5 and §7.1.
 //
 // Informational only. Services/PdfSignatureInspector reads what each signature states — signer and
@@ -22,7 +22,7 @@ namespace TDPdf
     public partial class MainWindow
     {
         /// <summary>
-        /// Verify Signatures. Needs no sign-in for the local read; connecting is asked for only if the
+        /// Signature Details. Needs no sign-in for the local read; connecting is asked for only if the
         /// user asks for the certificate or audit log.
         /// </summary>
         private async Task ESignVerifyAsync()
@@ -30,7 +30,7 @@ namespace TDPdf
             if (!ESignRequireDocument()) return;
             if (ESignOnDiskPath() is not { } path)
             {
-                SetStatus("Save the document first. Verify Signatures reads the file on disk.");
+                SetStatus("Save the document first. Signature Details reads the file on disk.");
                 return;
             }
             var ctx = _ctx;
@@ -47,7 +47,7 @@ namespace TDPdf
             ESignShowVerifyWindow(this, report, bytes, path);
         }
 
-        /// <summary>The verify window over <paramref name="owner"/> — from the menu or from Document Info.</summary>
+        /// <summary>The Signature Details window over <paramref name="owner"/> — from the menu or from Document Info.</summary>
         private void ESignShowVerifyWindow(Window owner, SignatureObservations report, byte[]? bytes, string path)
         {
             // The server's evidence, for a request this device sent: matched by the fingerprint
@@ -127,7 +127,7 @@ namespace TDPdf
 
         /// <summary>
         /// Document Info's "Digital signatures" section for a signed document: the same observations
-        /// as Verify Signatures, compact, plus a way to the full view and to a PDF reader. Null (no
+        /// as Signature Details, compact, plus a way to the full view and to a PDF reader. Null (no
         /// section) for an unsigned one. Independent of Electronic Signature being configured — a
         /// signed PDF from anywhere gets it.
         /// </summary>
@@ -165,7 +165,7 @@ namespace TDPdf
         }
 
         // ============================================================
-        // "Open in your PDF reader for full validation"
+        // "Open in your PDF reader"
         // ============================================================
 
         /// <summary>
@@ -197,7 +197,7 @@ namespace TDPdf
                 "TDPdf is your default PDF app, so opening the file \"in your PDF reader\" would only open it here again.\n\n" +
                 "To have the signature checked, open the file in Adobe Acrobat Reader (free from adobe.com). It verifies " +
                 "the signature, the signer's certificate chain and the timestamp, and shows whether anything changed after signing.",
-                "Verify Signatures", MessageBoxButton.OK, MessageBoxImage.Information);
+                "Signature Details", MessageBoxButton.OK, MessageBoxImage.Information);
             return "Open the file in Adobe Acrobat Reader to have the signature checked.";
         }
 

@@ -32,7 +32,7 @@ namespace TDPdf.Services
 
         /// <param name="SignedSha256">
         /// SHA-256 (lower-case hex) of the signed copy TDPdf last downloaded for this envelope, so
-        /// Verify Signatures can recognise that exact file again without guessing from its name.
+        /// Signature Details can recognise that exact file again without guessing from its name.
         /// A fingerprint of the user's own file, not its content; null until a download.
         /// </param>
         internal sealed record Entry(string EnvelopeId, string Title, DateTime SentUtc, int RecipientCount,
