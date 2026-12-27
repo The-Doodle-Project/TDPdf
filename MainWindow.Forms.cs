@@ -77,9 +77,7 @@ namespace TDPdf
             // The radio group this button belongs to (FormFieldSiblings.RadioKey): the whole name, since
             // two groups under different parents can share the last part of it.
             string RadioKey = "",
-            // A signature field (SignatureField.Is): listed so the Form tool can outline and select it, never
-            // given a fill-in control.
-            bool   IsSignature = false);
+            bool IsSignature = false);   // signature field: the Form tool outlines it, no fill-in control
 
         /// <summary>
         /// Scans the current page's /Annots for Widget subtypes and overlays interactive
@@ -766,8 +764,8 @@ namespace TDPdf
                         int objNum = PdfItems.ObjectNumber(elem);
                         if (objNum < 0) objNum = -(p * 10000 + i);
 
-                        // No value and no new appearance for a signature field.
-                        if (SignatureField.Is(ann)) continue;
+                            // No value and no new appearance for a signature field.
+                            if (SignatureField.Is(ann)) continue;
 
                         // Walk parent chain to find the canonical field dict (owns /FT).
                         PdfDictionary? fieldDict = ann;
